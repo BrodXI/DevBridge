@@ -1,19 +1,21 @@
 import {randomUUID,createHash,timingSafeEqual} from "node:crypto";
 import {existsSync,mkdirSync,readFileSync,writeFileSync,renameSync} from "node:fs";
 import {dirname} from "node:path";
-import {schemas,configSchema} from "./protocol.mjs";
+import {schemas,configSchema,id} from "./protocol.mjs";
 export class BridgeError extends Error{constructor(status,message){super(message);this.status=status}}
 const fail=(status,message)=>{throw new BridgeError(status,message)};
 const hash=s=>createHash("sha256").update(s).digest();
 const same=(a,b)=>timingSafeEqual(hash(a),hash(b));
 const overlaps=(a,b)=>a.slice(0,Math.min(a.length,b.length)).every((p,i)=>p===b[i]);
 const RECEIPT_TTL=24*60*60*1000, MAX_RECEIPTS=2048, PRESENCE_TTL=45000;
-const defaults=()=>({coordination:true,delegation:"disabled",paused:false,busy:true,plan:null,lastSeenAt:null});
+export const memberDefaults=()=>({coordination:true,delegation:"disabled",paused:false,busy:true,plan:null,lastSeenAt:null});
 const online=(member,t)=>Number.isFinite(member.lastSeenAt)&&t>=member.lastSeenAt&&t-member.lastSeenAt<PRESENCE_TTL;
-export function createRelay(raw,{file,now=Date.now,initialState,onCommit}={}){
+// The database adapter authenticates under its room transaction before calling actAs.
+export function createRoomEngine({room,placeId,ids:memberIds},{file,now=Date.now,initialState,onCommit}={}){
  if(file&&initialState!==undefined)throw Error("Choose file or supplied state, not both");
- const config=configSchema.parse(raw),ids=config.members.map(m=>m.id).sort();
- let state={version:1,room:config.room,placeId:config.placeId,ids,seq:0,members:Object.fromEntries(ids.map(i=>[i,defaults()])),events:[],leases:[],tasks:[],receipts:[]};
+ const config={room,placeId},ids=[...memberIds].sort();
+ if(ids.length<2||ids.length>32||new Set(ids).size!==ids.length||!ids.every(i=>id.safeParse(i).success))throw Error("Invalid room membership");
+ let state={version:1,room:config.room,placeId:config.placeId,ids,seq:0,members:Object.fromEntries(ids.map(i=>[i,memberDefaults()])),events:[],leases:[],tasks:[],receipts:[]};
  if(initialState!==undefined||(file&&existsSync(file))){
   const saved=initialState!==undefined?structuredClone(initialState):JSON.parse(readFileSync(file,"utf8"));
   if(!saved||saved.version!==1||saved.room!==config.room||saved.placeId!==config.placeId||JSON.stringify(saved.ids)!==JSON.stringify(ids))throw Error("State belongs to another project or membership");
@@ -28,15 +30,9 @@ export function createRelay(raw,{file,now=Date.now,initialState,onCommit}={}){
   writeFileSync(file+".tmp",JSON.stringify(s),{mode:0o600});
   renameSync(file+".tmp",file);
  }
- function authenticate(token){
-  if(typeof token==="string"&&token.length<=256)for(const m of config.members){
-   if(same(token,m.agentToken))return {id:m.id,operator:false};
-   if(same(token,m.operatorToken))return {id:m.id,operator:true};
-  }
-  fail(401,"Unauthorized");
- }
- function act(token,op,rawArgs={},requestId){
-  const actor=authenticate(token),who=actor.id;
+ function actAs(actor,op,rawArgs={},requestId){
+  const who=actor.id;
+  if(!Object.hasOwn(state.members,who)||state.members[who].revoked||typeof actor.operator!=="boolean")fail(401,"Unauthorized");
   if(!Object.hasOwn(schemas,op))fail(404,"Unknown operation");
   const parsed=schemas[op].safeParse(rawArgs);
   if(!parsed.success)fail(400,"Invalid arguments: "+parsed.error.issues.map(i=>i.message).join("; "));
@@ -116,5 +112,17 @@ export function createRelay(raw,{file,now=Date.now,initialState,onCommit}={}){
   if(tracked)s.receipts.push({who,operator:actor.operator,id:requestId,fingerprint,at:t,result:structuredClone(result)});
   persist(s);onCommit?.(structuredClone(s));state=s;return structuredClone(result);
  }
- return {act,snapshot:()=>structuredClone(state)};
+ return {actAs,snapshot:()=>structuredClone(state)};
+}
+export function createRelay(raw,options={}){
+ const config=configSchema.parse(raw);
+ const engine=createRoomEngine({room:config.room,placeId:config.placeId,ids:config.members.map(m=>m.id)},options);
+ function act(token,op,args,requestId){
+  if(typeof token==="string"&&token.length<=256)for(const m of config.members){
+   if(same(token,m.agentToken))return engine.actAs({id:m.id,operator:false},op,args,requestId);
+   if(same(token,m.operatorToken))return engine.actAs({id:m.id,operator:true},op,args,requestId);
+  }
+  fail(401,"Unauthorized");
+ }
+ return {act,snapshot:engine.snapshot};
 }

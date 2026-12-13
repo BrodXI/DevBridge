@@ -73,3 +73,90 @@ test("explicit legacy import is one-time and preserves events, receipts and rese
   try{await pool.query("DELETE FROM devbridge_rooms_v1 WHERE room_id=$1",[a.room])}finally{await pool.end()}
  }
 });
+
+test("database-authoritative invitations, rotation and revocation across replicas",{skip:!connectionString},async()=>{
+ const a=room(),[c,x]=a.members,p1=new pg.Pool({connectionString}),p2=new pg.Pool({connectionString});
+ let t=120000;
+ try{
+  // Seed a v1 row to exercise migration of an already populated database.
+  const legacy=createRelay(a,{now:()=>t});
+  const original=legacy.act(c.agentToken,"send",{to:x.id,text:"private"},"old-id");
+  const {rooms}=prepareRooms(a),fingerprint=rooms.get(a.room).fingerprint;
+  await p1.query("CREATE TABLE IF NOT EXISTS devbridge_rooms_v1 (room_id text PRIMARY KEY,place_id text UNIQUE NOT NULL,credential_digest text NOT NULL,state jsonb NOT NULL)");
+  await p1.query("INSERT INTO devbridge_rooms_v1(room_id,place_id,credential_digest,state) VALUES($1,$2,$3,$4::jsonb)",[a.room,a.placeId,fingerprint,JSON.stringify(legacy.snapshot())]);
+  const r1=await createPostgresRelay(a,{pool:p1,now:()=>t}),r2=await createPostgresRelay(a,{pool:p2,now:()=>t});
+  assert.deepEqual((await r2.act(x.agentToken,"inbox")).events,[original]);
+  const inviteToken=token(),invite={member:"friend",inviteToken,ttl:60};
+  const status=await r1.act(c.operatorToken,"status");assert.equal(status.owner,c.id);
+  await assert.rejects(r1.act(c.agentToken,"invite",invite),e=>e.status===403);
+  await assert.rejects(r1.act(x.operatorToken,"invite",invite),e=>e.status===403);
+  const invitation=await r1.act(c.operatorToken,"invite",invite);
+  assert.deepEqual(await r2.act(c.operatorToken,"invite",invite),invitation);
+  await assert.rejects(r2.act(inviteToken,"status"),e=>e.status===403);
+  const p={agentToken:token(),operatorToken:token()},q={agentToken:token(),operatorToken:token()};
+  const joined=await Promise.allSettled([r1.act(inviteToken,"join",p),r2.act(inviteToken,"join",q)]);
+  assert.equal(joined.filter(v=>v.status==="fulfilled").length,1);
+  const winner=joined[0].status==="fulfilled"?p:q;
+  const loser=winner===p?q:p;
+  await assert.rejects(r1.act(loser.agentToken,"status"),e=>e.status===401);
+  const friend=await r2.act(winner.agentToken,"status");
+  assert.equal(friend.self,"friend");assert.equal(friend.members.friend.delegation,"disabled");
+  assert.deepEqual((await r2.act(winner.agentToken,"inbox")).events,[]);
+  const lease=await r1.act(winner.agentToken,"reserve",{paths:[path]});
+  await r1.act(winner.operatorToken,"settings",{delegation:"auto"});
+  const task=await r2.act(c.agentToken,"request",{to:"friend",text:"help"});
+  const next={agentToken:token(),operatorToken:token()};
+  await assert.rejects(r2.act(winner.agentToken,"rotate",next),e=>e.status===403);
+  await assert.rejects(r2.act(winner.operatorToken,"rotate",{...next,agentToken:c.agentToken}),e=>e.status===409);
+  assert.equal((await r1.act(winner.agentToken,"status")).self,"friend");
+  await r1.act(winner.operatorToken,"rotate",next);
+  for(const old of [winner.agentToken,winner.operatorToken])await assert.rejects(r2.act(old,"status"),e=>e.status===401);
+  const restarted=await createPostgresRelay(a,{pool:p2,now:()=>t});
+  assert.equal((await restarted.act(next.agentToken,"status")).self,"friend");
+  await assert.rejects(r1.act(x.operatorToken,"revoke",{member:"friend"}),e=>e.status===403);
+  await r2.act(c.operatorToken,"revoke",{member:"friend"});
+  for(const old of [next.agentToken,next.operatorToken])await assert.rejects(r1.act(old,"status"),e=>e.status===401);
+  const after=await r1.act(c.agentToken,"status");
+  assert.equal(after.members.friend.revoked,true);assert.equal(after.tasks.find(v=>v.id===task.id).state,"declined");
+  assert.equal(after.leases[0].id,lease.id);
+  await assert.rejects(r1.act(c.agentToken,"reserve",{paths:[path]}),e=>e.status===409);
+  await assert.rejects(r1.act(c.operatorToken,"invite",{member:"friend",inviteToken:token()}),e=>e.status===409);
+  const expired=token(),cancelled=token();
+  await r1.act(c.operatorToken,"invite",{member:"expired",inviteToken:expired,ttl:60});
+  await r1.act(c.operatorToken,"invite",{member:"cancelled",inviteToken:cancelled});
+  await r2.act(c.operatorToken,"cancel_invite",{member:"cancelled"});
+  t+=60000;
+  for(const code of [expired,cancelled])await assert.rejects(r2.act(code,"join",q),e=>e.status===401);
+  const stored=await p1.query("SELECT digest,active FROM devbridge_credentials_v2 WHERE room_id=$1",[a.room]);
+  assert.ok(stored.rows.every(row=>/^[a-f0-9]{64}$/.test(row.digest)));
+  assert.ok(stored.rows.some(row=>!row.active));
+  // Original bootstrap credentials cannot be resurrected by restart after rotating.
+  const rotated={agentToken:token(),operatorToken:token()};
+  await r1.act(x.operatorToken,"rotate",rotated);
+  const again=await createPostgresRelay(a,{pool:p1,now:()=>t});
+  await assert.rejects(again.act(x.agentToken,"status"),e=>e.status===401);
+  assert.equal((await again.act(rotated.operatorToken,"status")).self,x.id);
+ }finally{
+  try{await p1.query("DELETE FROM devbridge_rooms_v1 WHERE room_id=$1",[a.room])}finally{await Promise.all([p1.end(),p2.end()])}
+ }
+});
+test("shared per-member rate limits charge rejected actions and survive rotation/restart",{skip:!connectionString},async()=>{
+ const a=room(),[c,x]=a.members,p1=new pg.Pool({connectionString}),p2=new pg.Pool({connectionString});
+ let t=120000;const options={now:()=>t,rateLimit:3};
+ try{
+  const r1=await createPostgresRelay(a,{pool:p1,...options}),r2=await createPostgresRelay(a,{pool:p2,...options});
+  await r1.act(c.agentToken,"status");
+  await assert.rejects(r2.act(c.agentToken,"settings",{delegation:"auto"}),e=>e.status===403);
+  await r2.act(c.agentToken,"status");
+  await assert.rejects(r1.act(c.agentToken,"status"),e=>e.status===429);
+  const next={agentToken:token(),operatorToken:token()};
+  await r1.act(c.operatorToken,"rotate",next);
+  const r3=await createPostgresRelay(a,{pool:p2,...options});
+  await assert.rejects(r3.act(next.agentToken,"status"),e=>e.status===429);
+  assert.equal((await r3.act(x.agentToken,"status")).self,x.id);
+  t+=60000;
+  assert.equal((await r3.act(next.agentToken,"status")).self,c.id);
+ }finally{
+  try{await p1.query("DELETE FROM devbridge_rooms_v1 WHERE room_id=$1",[a.room])}finally{await Promise.all([p1.end(),p2.end()])}
+ }
+});

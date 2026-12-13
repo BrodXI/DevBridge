@@ -11,6 +11,7 @@
     "mcp": "node src/mcp.mjs",
     "setup": "node src/setup.mjs",
     "control": "node src/control.mjs",
+    "onboard": "node src/onboard.mjs",
     "test": "node --test"
   },
   "dependencies": {
