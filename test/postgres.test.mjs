@@ -12,6 +12,7 @@ import {prepareRooms,createPostgresRelay} from "../src/postgres.mjs";
 import {createRelay} from "../src/relay.mjs";
 import {makeServer} from "../src/server.mjs";
 import {makeClient} from "../src/client.mjs";
+import {eventFrames} from "../src/events.mjs";
 const token=()=>randomBytes(32).toString("base64url");
 const room=()=>({room:randomUUID(),placeId:(BigInt("0x"+randomBytes(8).toString("hex"))+1n).toString(),members:["claude","codex"].map(id=>({id,agentToken:token(),operatorToken:token()}))});
 const path=["ServerScriptService","Combat"];
@@ -203,5 +204,44 @@ test("human onboarding CLI creates and recovers private credentials through HTTP
   if(server.listening)await new Promise(resolve=>server.close(resolve));
   rmSync(dir,{recursive:true,force:true});
   try{await pool.query("DELETE FROM devbridge_rooms_v1 WHERE room_id=$1",[a.room])}finally{await pool.end()}
+ }
+});
+
+test("live streams use shared durable cursors and reject revoked credentials across replicas",{skip:!connectionString,timeout:10000},async()=>{
+ const a=room(),b=room(),[c,x]=a.members,config={rooms:[a,b]},p1=new pg.Pool({connectionString}),p2=new pg.Pool({connectionString});
+ const servers=[];
+ const start=async pool=>{
+  const relay=await createPostgresRelay(config,{pool});
+  const server=makeServer(config,{relay,stream:{pollMs:20,lifetimeMs:2000}});
+  servers.push(server);server.listen(0,"127.0.0.1");await once(server,"listening");
+  return "http://127.0.0.1:"+server.address().port;
+ };
+ try{
+  const u1=await start(p1),u2=await start(p2);
+  const sender=makeClient({url:u1,token:c.agentToken}),recipient=makeClient({url:u2,token:x.agentToken});
+  const outsider=makeClient({url:u2,token:b.members[0].agentToken});
+  const owner=makeClient({url:u1,token:c.operatorToken});
+  const open=url=>eventFrames({url,token:x.agentToken,signal:AbortSignal.timeout(5000)});
+  const first=await sender("send",{to:x.id,text:"first"});
+  const stream=open(u2);
+  try{
+   assert.equal((await stream.next()).value.cursor,0);
+   assert.deepEqual((await stream.next()).value.event,first);
+   await recipient("ack",{through:first.seq});
+  }finally{await stream.return()}
+  const second=await sender("send",{to:x.id,text:"second"});
+  assert.deepEqual((await outsider("delivery")).events,[]);
+  const resumed=open(u1);
+  try{
+   assert.equal((await resumed.next()).value.cursor,first.seq);
+   assert.deepEqual((await resumed.next()).value.event,second);
+   await owner("revoke",{member:x.id});
+   await assert.rejects(async()=>{for await(const frame of resumed){assert.notEqual(frame.type,"event")}},error=>error.status===401);
+  }finally{await resumed.return()}
+  await assert.rejects(recipient("ack",{through:second.seq}),error=>error.status===401);
+  await assert.rejects(open(u2).next(),error=>error.status===401);
+ }finally{
+  await Promise.all(servers.map(s=>{s.closeAllConnections();return new Promise(resolve=>s.close(resolve))}));
+  try{await p1.query("DELETE FROM devbridge_rooms_v1 WHERE room_id=ANY($1::text[])",[[a.room,b.room]])}finally{await Promise.all([p1.end(),p2.end()])}
  }
 });

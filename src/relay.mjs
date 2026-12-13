@@ -8,7 +8,8 @@ const hash=s=>createHash("sha256").update(s).digest();
 const same=(a,b)=>timingSafeEqual(hash(a),hash(b));
 const overlaps=(a,b)=>a.slice(0,Math.min(a.length,b.length)).every((p,i)=>p===b[i]);
 const RECEIPT_TTL=24*60*60*1000, MAX_RECEIPTS=2048, PRESENCE_TTL=45000;
-export const memberDefaults=()=>({coordination:true,delegation:"disabled",paused:false,busy:true,plan:null,lastSeenAt:null});
+const EVENT_RETENTION=24*60*60*1000;
+export const memberDefaults=()=>({coordination:true,delegation:"disabled",paused:false,busy:true,plan:null,lastSeenAt:null,liveDelivery:true,acknowledgedThrough:0});
 const online=(member,t)=>Number.isFinite(member.lastSeenAt)&&t>=member.lastSeenAt&&t-member.lastSeenAt<PRESENCE_TTL;
 // The database adapter authenticates under its room transaction before calling actAs.
 export function createRoomEngine({room,placeId,ids:memberIds},{file,now=Date.now,initialState,onCommit}={}){
@@ -22,7 +23,10 @@ export function createRoomEngine({room,placeId,ids:memberIds},{file,now=Date.now
   if(!saved.members||Object.keys(saved.members).sort().join(",")!==ids.join(",")||!ids.every(i=>saved.members[i]&&typeof saved.members[i]==="object")||!Number.isSafeInteger(saved.seq)||saved.seq<0||!["events","leases","tasks"].every(k=>Array.isArray(saved[k]))||(saved.receipts!==undefined&&!Array.isArray(saved.receipts)))throw Error("Invalid persisted room state");
   state=saved;
   state.receipts??=[];
-  for(const member of Object.values(state.members))member.lastSeenAt??=null;
+  for(const member of Object.values(state.members)){
+   member.lastSeenAt??=null;member.liveDelivery??=true;member.acknowledgedThrough??=0;
+   if(!Number.isSafeInteger(member.acknowledgedThrough)||member.acknowledgedThrough<0||member.acknowledgedThrough>state.seq||typeof member.liveDelivery!=="boolean")throw Error("Invalid persisted delivery state");
+  }
  }
  function persist(s){
   if(!file)return;
@@ -41,7 +45,7 @@ export function createRoomEngine({room,placeId,ids:memberIds},{file,now=Date.now
   if(["settings","decide"].includes(op)&&!actor.operator)fail(403,"Human operator credential required");
   if(actor.operator&&!["settings","decide","status","inbox"].includes(op))fail(403,"Use agent credential");
   if(requestId!==undefined&&(typeof requestId!=="string"||!/^[a-zA-Z0-9_-]{1,64}$/.test(requestId)))fail(400,"Invalid request ID");
-  const mutation=!["status","inbox","heartbeat"].includes(op);
+  const mutation=!["status","inbox","heartbeat","delivery","ack"].includes(op);
   const tracked=mutation&&requestId!==undefined;
   const fingerprint=tracked?hash(JSON.stringify([op,a])).toString("hex"):null;
   s.receipts=s.receipts.filter(r=>r.at+RECEIPT_TTL>t);
@@ -50,6 +54,8 @@ export function createRoomEngine({room,placeId,ids:memberIds},{file,now=Date.now
    if(prior){if(prior.fingerprint!==fingerprint)fail(409,"Request ID reused with different arguments");return structuredClone(prior.result)}
    if(s.receipts.length>=MAX_RECEIPTS)fail(503,"Retry receipt capacity reached");
   }
+  // Keep unacknowledged events regardless of age. Revoked identities cannot reconnect.
+  if(!["status","inbox","delivery"].includes(op))s.events=s.events.filter(e=>e.at+EVENT_RETENTION>t||(!s.members[e.to]?.revoked&&e.seq>(s.members[e.to]?.acknowledgedThrough??0)));
   const peer=id=>{if(id===who||!Object.hasOwn(s.members,id))fail(404,"Unknown peer");return s.members[id]};
   const emit=(to,kind,data)=>{
    if(s.events.length>=100000)fail(507,"Event limit reached");
@@ -62,6 +68,18 @@ export function createRoomEngine({room,placeId,ids:memberIds},{file,now=Date.now
    case "status":return {room:s.room,placeId:s.placeId,self:who,members:Object.fromEntries(ids.map(i=>[i,{...s.members[i],online:online(s.members[i],t)}])),leases:s.leases,tasks:s.tasks.filter(x=>x.from===who||x.to===who)};
    case "heartbeat":if(!online(self,t))self.busy=true;self.lastSeenAt=t;result={online:true,lastSeenAt:t};break;
    case "inbox":return {events:s.events.filter(e=>e.seq>a.after&&e.to===who).slice(0,100)};
+   case "delivery":{
+    const paused=!enabled(self)||!self.liveDelivery;
+    const after=Math.max(a.after??0,self.acknowledgedThrough);
+    return {acknowledgedThrough:self.acknowledgedThrough,paused,events:paused?[]:s.events.filter(e=>e.seq>after&&e.to===who).slice(0,16)};
+   }
+   case "ack":{
+    if(a.through<=self.acknowledgedThrough)return {acknowledgedThrough:self.acknowledgedThrough};
+    if(!s.events.some(e=>e.seq===a.through&&e.to===who))fail(409,"Acknowledgment must name a recipient event");
+    self.acknowledgedThrough=a.through;
+    s.events=s.events.filter(e=>e.at+EVENT_RETENTION>t||(!s.members[e.to]?.revoked&&e.seq>(s.members[e.to]?.acknowledgedThrough??0)));
+    result={acknowledgedThrough:self.acknowledgedThrough};break;
+   }
    case "settings":
     Object.assign(self,a);
     if(!enabled(self)||self.delegation==="disabled")for(const task of s.tasks.filter(x=>x.to===who&&["pending","accepted"].includes(x.state))){

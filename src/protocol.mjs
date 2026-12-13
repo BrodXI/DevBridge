@@ -5,10 +5,11 @@ export const body=z.string().trim().min(1).max(12000);
 const ttl=z.number().int().min(10).max(300).default(120);
 export const schemas={
  heartbeat:z.object({}).strict(), status:z.object({}).strict(), inbox:z.object({after:z.number().int().nonnegative().default(0)}).strict(),
+ delivery:z.object({after:z.number().int().nonnegative().optional()}).strict(), ack:z.object({through:z.number().int().nonnegative()}).strict(),
  send:z.object({to:id,text:body}).strict(), announce:z.object({summary:body,paths:z.array(path).max(64)}).strict(),
  reserve:z.object({paths:z.array(path).min(1).max(64),ttl}).strict(), renew:z.object({lease:id,ttl}).strict(), release:z.object({lease:id}).strict(),
  request:z.object({to:id,text:body}).strict(), complete:z.object({task:id,result:body}).strict(),
- settings:z.object({coordination:z.boolean().optional(),delegation:z.enum(["disabled","ask","idle","auto"]).optional(),paused:z.boolean().optional()}).strict(),
+ settings:z.object({coordination:z.boolean().optional(),delegation:z.enum(["disabled","ask","idle","auto"]).optional(),paused:z.boolean().optional(),liveDelivery:z.boolean().optional()}).strict(),
  decide:z.object({task:id,accept:z.boolean()}).strict(), busy:z.object({busy:z.boolean()}).strict()
 };
 export const configSchema=z.object({room:id,placeId:z.string().regex(/^[1-9][0-9]*$/),members:z.array(z.object({id,agentToken:z.string().min(32).max(256),operatorToken:z.string().min(32).max(256)}).strict()).min(2).max(32)}).strict().superRefine((c,ctx)=>{

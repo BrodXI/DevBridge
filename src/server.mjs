@@ -2,12 +2,15 @@ import {createServer} from "node:http";
 import {readFileSync} from "node:fs";
 import {pathToFileURL} from "node:url";
 import {createRelay,BridgeError} from "./relay.mjs";
+import {makeEventStream} from "./stream-server.mjs";
 export function makeServer(config,options={}){
  const relay=options.relay??createRelay(config,options);
+ const serveEvents=makeEventStream(relay,options.stream);
  return createServer(async(req,res)=>{
   const reply=(status,value)=>{res.writeHead(status,{"content-type":"application/json","cache-control":"no-store"});res.end(JSON.stringify(value))};
   try{
    if(req.method==="GET"&&req.url==="/health")return reply(200,{ok:true});
+   if(req.method==="GET"&&req.url==="/v1/events")return await serveEvents(req,res,reply);
    if(req.method!=="POST"||req.url!=="/v1/action")return reply(404,{error:"Not found"});
    if(!req.headers.authorization?.startsWith("Bearer "))return reply(401,{error:"Unauthorized"});
    if(!req.headers["content-type"]?.startsWith("application/json"))return reply(415,{error:"JSON required"});
