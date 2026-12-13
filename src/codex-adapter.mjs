@@ -11,17 +11,18 @@ export async function runCodexTurn({rpc,client,room,member,cwd,prompt,peerNotice
  if(signal?.aborted)abort();else signal?.addEventListener("abort",abort,{once:true});
  const check=()=>{stop.signal.throwIfAborted();if(rpc.closed)throw Error("App Server disconnected")};
  let threadId,turnId,terminal,started=false,conflict=false,notified=0,lastNotice=0;
- const observed=new Map();
+ const observed=new Map(),wake=new AbortController();
+ const pause=async ms=>{if(terminal||conflict)return;try{await delay(ms,undefined,{signal:AbortSignal.any([stop.signal,wake.signal])})}catch(error){if(!wake.signal.aborted||stop.signal.aborted)throw error}};
  const notify=msg=>{
   const p=msg.params;
-  if(!p||p.threadId!==threadId)return;
+  if(!threadId||!p||p.threadId!==threadId)return;
   if(msg.method==="turn/started"||msg.method==="turn/completed"){
-   const id=p.turn?.id;if(!validId(id)){conflict=true;return}
-   if(turnId&&id!==turnId){if(msg.method==="turn/started")conflict=true;return}
-   if(!observed.has(id)&&observed.size>=8){conflict=true;return}
+   const id=p.turn?.id;if(!validId(id)){conflict=true;wake.abort();return}
+   if(turnId&&id!==turnId){if(msg.method==="turn/started"){conflict=true;wake.abort()}return}
+   if(!observed.has(id)&&observed.size>=8){conflict=true;wake.abort();return}
    const old=observed.get(id)??{};
    if(msg.method==="turn/started"){old.started=true;if(turnId===id)started=true}
-   else{old.terminal=p.turn.status;if(turnId===id)terminal=p.turn.status??"unknown"}
+   else{const status=p.turn.status??"unknown";if(old.terminal&&old.terminal!==status)conflict=true;old.terminal??=status;if(turnId===id){terminal??=old.terminal;wake.abort()}}
    observed.set(id,old);
   }
   if(msg.method==="item/agentMessage/delta"&&p.turnId===turnId&&typeof p.delta==="string")onDelta(p.delta);
@@ -57,7 +58,7 @@ export async function runCodexTurn({rpc,client,room,member,cwd,prompt,peerNotice
     try{batch=await act("delivery")}catch(error){
      if(error.status===401||error.status===403)throw error;
      if(error.status&&error.status<500&&error.status!==429)throw error;
-     await delay(error.status===429?60000:pollMs,undefined,{signal:stop.signal});continue;
+     await pause(error.status===429?60000:pollMs);continue;
     }
     check();if(conflict)throw Error("Turn identity changed");
     if(terminal)break;
@@ -77,7 +78,7 @@ export async function runCodexTurn({rpc,client,room,member,cwd,prompt,peerNotice
      // Never acknowledge based on steer acceptance. Only the MCP recipient receipt advances the cursor.
     }
    }
-   if(!terminal)await delay(pollMs,undefined,{signal:stop.signal});
+   if(!terminal)await pause(pollMs);
   }
   if(conflict||terminal!=="completed")throw Error("Codex turn did not complete normally");
   return {threadId,turnId,status:terminal};

@@ -10,12 +10,17 @@ const codexReceipts=process.env.DEVBRIDGE_CODEX_RECEIPTS==="1";
 if(channelEnabled&&codexReceipts)throw Error("Choose one native adapter mode");
 const server=new McpServer({name:"devbridge",version:"0.1.0"},channelEnabled?{capabilities:{experimental:{"claude/channel":{}}},instructions:channelInstructions}:{});
 const stop=new AbortController();
-let identityVerified=false;
+let identityVerified=false,identityCheck;
+async function verifyNative(){
+ const status=await rawClient("status",{},{signal:stop.signal});
+ if(status.room!==process.env.DEVBRIDGE_ROOM||status.self!==process.env.DEVBRIDGE_MEMBER||(status.credentialRole&&status.credentialRole!=="agent"))throw Error("Native relay identity mismatch");
+ await rawClient("busy",{busy:true},{signal:stop.signal});
+ identityVerified=true;
+}
 const client=async(op,args,options)=>{
  if((channelEnabled||codexReceipts)&&!identityVerified){
-  const status=await rawClient("status",{},{signal:stop.signal});
-  if(status.room!==process.env.DEVBRIDGE_ROOM||status.self!==process.env.DEVBRIDGE_MEMBER||(status.credentialRole&&status.credentialRole!=="agent"))throw Error("Channel relay identity mismatch");
-  identityVerified=true;
+  identityCheck??=verifyNative().finally(()=>{identityCheck=undefined});
+  await identityCheck;
  }
  return rawClient(op,args,options);
 };
@@ -65,7 +70,10 @@ const descriptions={
  busy:"Report workload; false means available for idle-mode requests."
 };
 for(const [op,description] of Object.entries(descriptions))server.registerTool("devbridge_"+op,{description,inputSchema:schemas[op].shape},async args=>{
- try{return {content:[{type:"text",text:JSON.stringify(await client(op,args))}]}}
+ try{
+  if((channelEnabled||codexReceipts)&&op==="busy"&&!args.busy)throw Error("Native pilot cannot verify idle availability");
+  return {content:[{type:"text",text:JSON.stringify(await client(op,args))}]}
+ }
  catch(e){return {isError:true,content:[{type:"text",text:e.message}]}}
 });
 await server.connect(new StdioServerTransport());

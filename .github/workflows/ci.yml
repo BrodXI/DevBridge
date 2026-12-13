@@ -44,7 +44,7 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
-      - run: node --test test/postgres.test.mjs
+      - run: node --test test/postgres.test.mjs test/interoperability.test.mjs
 
   deployment:
     runs-on: ubuntu-latest
