@@ -4,10 +4,19 @@ import {schemas} from "./protocol.mjs";
 import {makeClient} from "./client.mjs";
 import {channelInstructions,createChannelPump} from "./channel.mjs";
 import {z} from "zod";
-const client=makeClient({url:process.env.DEVBRIDGE_URL??"http://127.0.0.1:8787",token:process.env.DEVBRIDGE_AGENT_TOKEN});
+const rawClient=makeClient({url:process.env.DEVBRIDGE_URL??"http://127.0.0.1:8787",token:process.env.DEVBRIDGE_AGENT_TOKEN});
 const channelEnabled=process.env.DEVBRIDGE_CLAUDE_CHANNEL==="1";
 const server=new McpServer({name:"devbridge",version:"0.1.0"},channelEnabled?{capabilities:{experimental:{"claude/channel":{}}},instructions:channelInstructions}:{});
 const stop=new AbortController();
+let identityVerified=false;
+const client=async(op,args,options)=>{
+ if(channelEnabled&&!identityVerified){
+  const status=await rawClient("status",{},{signal:stop.signal});
+  if(status.room!==process.env.DEVBRIDGE_ROOM||status.self!==process.env.DEVBRIDGE_MEMBER||(status.credentialRole&&status.credentialRole!=="agent"))throw Error("Channel relay identity mismatch");
+  identityVerified=true;
+ }
+ return rawClient(op,args,options);
+};
 let pump;
 if(channelEnabled){
  pump=createChannelPump({client,room:process.env.DEVBRIDGE_ROOM,member:process.env.DEVBRIDGE_MEMBER,signal:stop.signal,notify:frame=>server.server.notification(frame),onError:()=>console.error("DevBridge channel stopped; check room identity, credentials and connection.")});

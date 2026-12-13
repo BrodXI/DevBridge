@@ -84,3 +84,20 @@ test("real MCP subprocess advertises channel and forwards live events, retains u
   assert.equal((await sender("inbox")).events[0].data.text,"Acknowledged interface");
  }finally{await Promise.allSettled(clients.map(c=>c.close()));server.closeAllConnections();await new Promise(r=>server.close(r))}
 });
+
+test("a stale delivery response cannot resend an acknowledged event",{timeout:3000},async()=>{
+ const stop=new AbortController(),frames=[];
+ let calls=0,release,requestStarted;
+ const started=new Promise(r=>{requestStarted=r});
+ const client=async(op,args)=>{
+  if(op==="status")return {room:"test",self:"claude"};
+  if(op==="ack")return {acknowledgedThrough:args.through};
+  if(++calls===1)return {paused:false,acknowledgedThrough:0,events:[event]};
+  if(calls===2){requestStarted();await new Promise(r=>{release=r});return {paused:false,acknowledgedThrough:0,events:[event]}}
+  return {paused:false,acknowledgedThrough:1,events:[]};
+ };
+ const pump=createChannelPump({client,notify:async frame=>frames.push(frame),room:"test",member:"claude",signal:stop.signal,pollMs:10});
+ const run=pump.run();
+ try{await started;await pump.ack(1);release();await delay(60);assert.equal(frames.length,1)}
+ finally{stop.abort();release?.();await run}
+});

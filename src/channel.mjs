@@ -13,7 +13,7 @@ export function formatChannelEvent(event,{room,member}){
 // An ambiguous write stops the pump; reconnect will replay the unacknowledged event.
 export function createChannelPump({client,notify,room,member,signal,pollMs=2000,onError=()=>{}}){
  if(!safeId(room)||!safeId(member)||!Number.isSafeInteger(pollMs)||pollMs<10)throw Error("Expected explicit channel room and member");
- let pending=null,acking=false,running=false;
+ let pending=null,acking=false,running=false,acknowledged=0;
  const checkIdentity=async()=>{
   const status=await client("status",{},{signal});
   if(status.room!==room||status.self!==member||status.credentialRole==="operator"||status.credentialRole==="invite")throw Error("Channel relay identity mismatch");
@@ -24,6 +24,7 @@ export function createChannelPump({client,notify,room,member,signal,pollMs=2000,
   try{
    const result=await client("ack",{through:sequence},{signal});
    if(result.acknowledgedThrough<sequence)throw Error("Relay did not confirm receipt");
+   acknowledged=Math.max(acknowledged,result.acknowledgedThrough);
    pending=null;
    return result;
   }finally{acking=false}
@@ -45,9 +46,11 @@ export function createChannelPump({client,notify,room,member,signal,pollMs=2000,
      const wait=error.status===429?60000:Math.min(10000,pollMs*2**Math.min(++failures,4));
      await delay(wait,undefined,{signal});continue;
     }
-    if(pending&&batch.acknowledgedThrough>=pending.seq&&!acking)pending=null;
-    if(!batch.paused&&!pending&&!acking&&batch.events.length){
-     const event=batch.events[0],frame=formatChannelEvent(event,{room,member});
+    acknowledged=Math.max(acknowledged,batch.acknowledgedThrough);
+    if(pending&&acknowledged>=pending.seq&&!acking)pending=null;
+    const event=batch.events.find(event=>event.seq>acknowledged);
+    if(!batch.paused&&!pending&&!acking&&event){
+     const frame=formatChannelEvent(event,{room,member});
      pending={seq:event.seq};
      await notify(frame);
     }
