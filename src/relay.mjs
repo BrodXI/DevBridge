@@ -10,12 +10,14 @@ const overlaps=(a,b)=>a.slice(0,Math.min(a.length,b.length)).every((p,i)=>p===b[
 const RECEIPT_TTL=24*60*60*1000, MAX_RECEIPTS=2048, PRESENCE_TTL=45000;
 const defaults=()=>({coordination:true,delegation:"disabled",paused:false,busy:true,plan:null,lastSeenAt:null});
 const online=(member,t)=>Number.isFinite(member.lastSeenAt)&&t>=member.lastSeenAt&&t-member.lastSeenAt<PRESENCE_TTL;
-export function createRelay(raw,{file,now=Date.now}={}){
+export function createRelay(raw,{file,now=Date.now,initialState,onCommit}={}){
+ if(file&&initialState!==undefined)throw Error("Choose file or supplied state, not both");
  const config=configSchema.parse(raw),ids=config.members.map(m=>m.id).sort();
  let state={version:1,room:config.room,placeId:config.placeId,ids,seq:0,members:Object.fromEntries(ids.map(i=>[i,defaults()])),events:[],leases:[],tasks:[],receipts:[]};
- if(file&&existsSync(file)){
-  const saved=JSON.parse(readFileSync(file,"utf8"));
-  if(saved.version!==1||saved.room!==config.room||saved.placeId!==config.placeId||JSON.stringify(saved.ids)!==JSON.stringify(ids))throw Error("State belongs to another project or membership");
+ if(initialState!==undefined||(file&&existsSync(file))){
+  const saved=initialState!==undefined?structuredClone(initialState):JSON.parse(readFileSync(file,"utf8"));
+  if(!saved||saved.version!==1||saved.room!==config.room||saved.placeId!==config.placeId||JSON.stringify(saved.ids)!==JSON.stringify(ids))throw Error("State belongs to another project or membership");
+  if(!saved.members||Object.keys(saved.members).sort().join(",")!==ids.join(",")||!ids.every(i=>saved.members[i]&&typeof saved.members[i]==="object")||!Number.isSafeInteger(saved.seq)||saved.seq<0||!["events","leases","tasks"].every(k=>Array.isArray(saved[k]))||(saved.receipts!==undefined&&!Array.isArray(saved.receipts)))throw Error("Invalid persisted room state");
   state=saved;
   state.receipts??=[];
   for(const member of Object.values(state.members))member.lastSeenAt??=null;
@@ -112,7 +114,7 @@ export function createRelay(raw,{file,now=Date.now}={}){
   }
   // Serialized check and commit within one process; persist before acknowledging.
   if(tracked)s.receipts.push({who,operator:actor.operator,id:requestId,fingerprint,at:t,result:structuredClone(result)});
-  persist(s);state=s;return structuredClone(result);
+  persist(s);onCommit?.(structuredClone(s));state=s;return structuredClone(result);
  }
- return {act};
+ return {act,snapshot:()=>structuredClone(state)};
 }

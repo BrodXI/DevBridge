@@ -16,8 +16,8 @@ Two humans on different networks use their own Claude Code and Codex clients and
 
 ## Phase 1 — two-machine connectivity and security
 ### Milestones
-- **1A — Reliable requests and presence (current work):** retry-safe mutations with bounded durable receipts; authenticate before replay; reconnecting MCP process heartbeats; stale idle state cannot silently accept a task. Test lost responses, restart, expiry and credential boundaries.
-- **1B — Durable multi-room storage and onboarding:** transactional database, migration from prototype state, room invitations, membership, revocation/rotation, room isolation and per-identity limits.
+- **1A — Reliable requests and presence (implemented, CI passed):** retry-safe mutations with bounded durable receipts; authenticate before replay; reconnecting MCP process heartbeats; stale idle state cannot silently accept a task. Test lost responses, restart, expiry and credential boundaries.
+- **1B — Durable multi-room storage and onboarding (in progress):** 1B.1 adds PostgreSQL transactions, one-room-per-place provisioning, credential-scoped routing, and explicit legacy state import. 1B.2 adds invitations, dynamic membership, credential rotation/revocation across replicas, hashed credentials at rest and per-identity limits. Qualify with a real PostgreSQL CI service before marking 1B.1 complete.
 - **1C — Live transport:** authenticated event subscription, recipient cursor/acknowledgment, replay after disconnect, backpressure, retention and reconnect jitter; test concurrent reservations and loss across processes.
 - **1D — Hosted private pilot:** deploy behind HTTPS on a trusted host with durable storage, operational health, safe logging, backups and recovery. Prove both developers can connect from separate networks without exposing model credentials.
 - **Parallel feasibility spike:** check current supported Claude Code channel and Codex App Server capabilities before committing to the Phase 2 adapters. Prove actual active-turn delivery before choosing a desktop integration.

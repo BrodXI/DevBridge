@@ -2,7 +2,7 @@
 
 An experimental cross-provider coordination layer for Claude Code and Codex developing the same Roblox Studio Team Create place from separate computers.
 
-**Status: 0.1.0 coordination prototype. Not safe as the only protection for production Studio edits.** It supports a single private room and agent identities, persistent messages, intended-edit announcements, hierarchical advisory leases, and permission-controlled help requests through actual stdio MCP tools. Push delivery into active AI sessions and an enforced Roblox MCP proxy are not implemented yet.
+**Status: 0.1.0 coordination prototype. Not safe as the only protection for production Studio edits.** It supports private room provisioning and agent identities, persistent messages, intended-edit announcements, hierarchical advisory leases, and permission-controlled help requests through actual stdio MCP tools. Push delivery into active AI sessions and an enforced Roblox MCP proxy are not implemented yet.
 
 ## Quick start (local)
 Requires Node.js 22 or newer.
@@ -34,13 +34,19 @@ See AGENTS.md and CLAUDE.md. MCP exposes status, inbox, send, announce, reserve,
 ## Reliable relay requests (Phase 1A)
 The HTTP client attaches a unique request ID to each mutation and retries a transport failure once with the same ID. The relay stores successful mutation receipts alongside state for up to 24 hours (maximum 2,048 active receipts; new receipt-bearing mutations receive 503 when full). Receipts are scoped to the authenticated member and credential role. Reusing an ID for different arguments returns 409. A replay returns the original response, not renewed authorization; check current task/lease status before acting, especially after reconnect. Legacy callers without request IDs still work but cannot safely retry uncertain mutations.
 MCP connections send an initial heartbeat and a heartbeat every 15 seconds. Status includes online/lastSeenAt; presence expires after 45 seconds and stale idle state never permits idle-mode auto-acceptance. Online means the local bridge process recently checked in, not that a model turn is active; workload is still reported explicitly by the agent.
-This milestone retains single-process JSON persistence. Multi-room transactional storage, live event delivery and a hosted two-machine pilot remain later milestones.
+The JSON mode retains single-process persistence. PostgreSQL mode is described below; live event delivery and a hosted two-machine pilot remain later milestones.
+
+## PostgreSQL relay (Phase 1B.1)
+Set DATABASE_URL to a dedicated PostgreSQL database connection string in the host environment (keep it out of Git and AI prompts). Start with npm start. The relay creates its versioned table on startup. Single-room setup output is still accepted; for multiple rooms use a private config file containing {"rooms":[ ...room configurations... ]} and point DEVBRIDGE_CONFIG at it. Room IDs, Roblox place IDs and all agent/operator credentials must be unique across configured rooms; credentials determine room identity without a client-supplied room selector. Each place belongs to exactly one room per database. All replicas serving a room must use identical configured membership and credentials; mismatched provisioning fails closed.
+The database holds room snapshots, including events, reservations and retry receipts, with one transaction and a row lock per operation. This is an initial pilot design, not a high-throughput event store. Credentials remain in private host configuration; only a credential-set digest is stored in the room row. Use a trusted database with appropriate TLS and access controls; do not expose the PostgreSQL port publicly.
+For an explicit one-time import of a stopped JSON relay, back up the original state and set DEVBRIDGE_IMPORT_STATE to its state.json path while starting the PostgreSQL relay with the same single-room config. Import refuses an existing destination or mismatched room/place/membership. Remove the import variable after success; never run the old JSON relay in parallel.
+Run npm test normally for local tests. To include PostgreSQL integration tests, set DEVBRIDGE_TEST_DATABASE_URL to a dedicated disposable test database. GitHub CI also runs these against PostgreSQL 16. Invitations, dynamic membership, token rotation/revocation, rate limits and remote deployment are still pending.
 
 ## Limitations
 - Leases protect only cooperative bridge callers; unrestricted Studio MCP, manual Team Create edits and arbitrary Luau can bypass them.
 - Place ID is configured, not verified against the active Studio session yet.
 - Case-sensitive instance name path segments are provisional. Duplicate sibling names, moving/renaming instances, and stale Team Create replication need conservative identity/version checks.
-- Single process JSON persistence only. No multi-replica deployment, live event delivery, rate limiting, TLS termination, full automatic recovery or production security audit yet.
+- JSON mode is single-process only. PostgreSQL mode serializes room operations across replicas, but dynamic provisioning, live event delivery, rate limiting, TLS termination, full automatic recovery and production security audit remain pending.
 - Human operator keys must remain out of the agent's environment; local machine access and independent direct tools are outside this prototype's security boundary.
 - The relay does not call model APIs or handle AI account credentials.
 
