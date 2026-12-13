@@ -1,0 +1,47 @@
+# DevBridge roadmap
+
+## Product contract
+Two humans on different networks use their own Claude Code and Codex clients and the same Roblox Team Create place. Each agent automatically announces work, exchanges messages both ways during active development, negotiates interfaces and edits compatibly. Either may request co-development, review or consultation. Each human independently controls delegation, approvals, idle help, live message delivery, pause and shared project memory. Disabling co-development must not disable conflict protection. No additional model API key should be required merely to relay messages; supported local client integrations must be used, not account-token extraction.
+
+## Phase 0 — implemented foundation
+- Single-room relay, stable member identity, unique separate agent/operator tokens, HTTPS requirement for nonlocal clients.
+- Durable inbox, bidirectional send, announcements, advisory atomic hierarchical leases with TTL and ownership, task request/decision/completion, operator-controlled delegation and pause.
+- Stdio MCP integration with both agents using the same tools, automated tests and GitHub CI.
+
+## Phase 1 — two-machine connectivity and security
+- Host private HTTPS relay with durable storage, transactional DB, migrations, token revocation, invitations, room isolation, rate limits, bounded history, idempotency, authenticated reconnect/replay, real presence and heartbeats. No production secrets in Git.
+- Test actual two-machine authenticated message and lock contention across different networks. Add developer setup and private room onboarding.
+
+## Phase 2 — genuine live Claude/Codex integration
+- Claude Code Channels: verify current version and custom channel registration; relay peer events as typed external data, and support outbound reply. Preserve user approval semantics.
+- Codex App Server: launch a managed local server, bind thread and active turn, use supported turn steering and thread/turn notifications; verify whether existing Codex desktop sessions can be safely attached before promising it. Do not scrape credentials or bypass permission requests.
+- Durable recipient acknowledgements, delivery deduplication, bounded messages, loop prevention, priority and backpressure. Busy/idle should derive from actual session events. Peer messages must never masquerade as human instructions. Incoming requests should not launch work unless policy permits and the user has authorized that scope.
+- Test genuine Claude -> active Codex -> active Claude and reverse direction without either human manually copying messages. Test disconnected and idle clients.
+
+## Phase 3 — Roblox Studio Team Create (mandatory before production)
+- Use Roblox Studio official MCP on each computer. Verify universe/place identity against the actual connected Studio edit session, not a user-supplied string alone. Both clients must point at the same place in Team Create.
+- Implement a default-deny MCP proxy for mutations, tool inventory and capability audit. Never allow arbitrary execute_luau, subagent or unknown tool to bypass write checks. Prefer constrained typed mutations; serialize broad operations conservatively.
+- Use canonical instance identity where supported, conservative ancestor locks for structural edits, handle duplicate names and concurrent rename/delete, version/source preconditions and read-after-write verification. Validate lease coverage at execution, renew through long operations, fence expired writers, fail closed if relay unavailable; handle operation outcomes that are uncertain after disconnect. If Studio cannot provide an atomic compare-and-write/fencing primitive, document that limitation and choose a safe serialization boundary or block the operation.
+- Native human edits, Studio Assistant, command bar, direct MCPs and external plugins are outside the proxy's enforcement unless explicitly controlled. Detect conflicts and fail closed where possible; no claim of universal locking.
+- Respect Team Create replication and draft/live workflows. Run real test-place simultaneous script and structural edits, including latency and stale state. Do not test on production game.
+
+## Phase 4 — co-development
+Task graph, consultation and peer-review requests, role assignment, interfaces, task cancellation, workload awareness, maximum concurrency, cycle prevention, user priority, acceptance and completion callbacks, structured results, joint testing, dependency notices and bounded project memory. User switches for each type; permission changes prevent new work and safely stop existing delegated work, not unrelated human tasks.
+
+## Phase 5 — desktop application and deployment
+Simple setup for both developers, private project rooms, dashboard, settings, visible approvals, activity logs, emergency stop, installers and update signing. Evaluate TypeScript migration, Fastify, WebSockets, PostgreSQL and Tauri only as complexity justifies them.
+
+## Acceptance gates
+1. Two independent computers, different networks and real clients join same authorized room.
+2. Active Claude and Codex automatically notify each other of intended tasks and respond both ways without manual polling or copying.
+3. Both operate on same disposable Roblox Team Create place; disjoint changes succeed, overlapping edits are rejected before mutation, structural conflicts and stale versions handled.
+4. Co-development denied by default; toggles, explicit approvals, idle and auto settings obeyed; no peer overrides direct user instructions.
+5. Reconnection and replay, duplicate events, expired leases, disconnect mid-write, cancellation, cross-room isolation and hostile peer text tested.
+6. No production rollout until all gates pass.
+
+## References
+- https://create.roblox.com/docs/studio/mcp
+- https://create.roblox.com/docs/projects/collaboration
+- https://code.claude.com/docs/en/channels
+- https://developers.openai.com/blog/codex-as-a-platform
+- https://github.com/openai/codex/tree/main/codex-rs/app-server

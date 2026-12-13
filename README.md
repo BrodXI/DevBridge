@@ -1,0 +1,42 @@
+# DevBridge
+
+An experimental cross-provider coordination layer for Claude Code and Codex developing the same Roblox Studio Team Create place from separate computers.
+
+**Status: 0.1.0 coordination prototype. Not safe as the only protection for production Studio edits.** It supports a single private room and agent identities, persistent messages, intended-edit announcements, hierarchical advisory leases, and permission-controlled help requests through actual stdio MCP tools. Push delivery into active AI sessions and an enforced Roblox MCP proxy are not implemented yet.
+
+## Quick start (local)
+Requires Node.js 22 or newer.
+```sh
+npm ci
+npm test
+npm run setup -- 123456789 roblox-dev claude codex
+npm start
+```
+Replace the example place ID with the real Team Create place ID. The setup command generates separate random agent and human-operator tokens into ignored .devbridge/config.json. Never commit or paste them into AI prompts. Share only each developer's two credentials securely. A relay host can see all messages and credentials; choose a trusted host.
+
+## Connect agents
+Add a local stdio MCP server named devbridge in each client using command node and an absolute argument path to src/mcp.mjs in that developer's clone. Pass DEVBRIDGE_URL and DEVBRIDGE_AGENT_TOKEN in the client MCP environment. Do not put the operator token in the AI's environment. Keep the existing Studio MCP for now only in a disposable test place. The relay accepts remote clients over HTTPS only; local HTTP is restricted to loopback by the client. For a remote pilot, deploy one relay instance behind a trusted TLS reverse proxy with durable storage and private access. No deployment is provisioned by this repo yet.
+
+## Human controls
+Use a separate terminal/environment for DEVBRIDGE_OPERATOR_TOKEN. The control CLI takes an operation and optional JSON argument. Examples (bash):
+```sh
+npm run control -- status
+npm run control -- settings '{"delegation":"ask"}'
+npm run control -- decide '{"task":"TASK_ID","accept":true}'
+npm run control -- settings '{"delegation":"disabled"}'
+npm run control -- settings '{"paused":true}'
+```
+PowerShell users can call the same CLI with JSON passed as an argument, using their shell's quoting rules. Coordination defaults on, delegation disabled, busy true, pause false. Delegation modes: disabled, ask (human approves), idle (accept only if agent reports idle, otherwise ask), auto (auto-accept). Disable/pause rejects outstanding incoming requests and marks accepted tasks declined; it cannot terminate AI work yet. Direct messages are peer collaboration data, not authorized human instructions.
+
+## AI workflow
+See AGENTS.md and CLAUDE.md. MCP exposes status, inbox, send, announce, reserve, renew, release, request, complete and busy. Incoming messages are fetched manually/polled by agents. No invisible prompt injection or automatic peer task execution is implemented.
+
+## Limitations
+- Leases protect only cooperative bridge callers; unrestricted Studio MCP, manual Team Create edits and arbitrary Luau can bypass them.
+- Place ID is configured, not verified against the active Studio session yet.
+- Case-sensitive instance name path segments are provisional. Duplicate sibling names, moving/renaming instances, and stale Team Create replication need conservative identity/version checks.
+- Single process JSON persistence only. No multi-replica deployment, online presence, push notifications, rate limiting, TLS termination, automatic recovery or production security audit yet.
+- Human operator keys must remain out of the agent's environment; local machine access and independent direct tools are outside this prototype's security boundary.
+- The relay does not call model APIs or handle AI account credentials.
+
+See [roadmap](docs/ROADMAP.md) for implementation order and real two-machine acceptance tests.

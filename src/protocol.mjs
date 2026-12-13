@@ -1,0 +1,17 @@
+import {z} from "zod";
+export const id=z.string().regex(/^[a-zA-Z0-9_-]{1,64}$/);
+export const path=z.array(z.string().min(1).max(128)).min(1).max(64);
+export const body=z.string().trim().min(1).max(12000);
+const ttl=z.number().int().min(10).max(300).default(120);
+export const schemas={
+ status:z.object({}).strict(), inbox:z.object({after:z.number().int().nonnegative().default(0)}).strict(),
+ send:z.object({to:id,text:body}).strict(), announce:z.object({summary:body,paths:z.array(path).max(64)}).strict(),
+ reserve:z.object({paths:z.array(path).min(1).max(64),ttl}).strict(), renew:z.object({lease:id,ttl}).strict(), release:z.object({lease:id}).strict(),
+ request:z.object({to:id,text:body}).strict(), complete:z.object({task:id,result:body}).strict(),
+ settings:z.object({coordination:z.boolean().optional(),delegation:z.enum(["disabled","ask","idle","auto"]).optional(),paused:z.boolean().optional()}).strict(),
+ decide:z.object({task:id,accept:z.boolean()}).strict(), busy:z.object({busy:z.boolean()}).strict()
+};
+export const configSchema=z.object({room:id,placeId:z.string().regex(/^[1-9][0-9]*$/),members:z.array(z.object({id,agentToken:z.string().min(32).max(256),operatorToken:z.string().min(32).max(256)}).strict()).min(2).max(32)}).strict().superRefine((c,ctx)=>{
+ const ids=c.members.map(m=>m.id),tokens=c.members.flatMap(m=>[m.agentToken,m.operatorToken]);
+ if(new Set(ids).size!==ids.length||new Set(tokens).size!==tokens.length)ctx.addIssue({code:"custom",message:"Member IDs and credentials must be unique"});
+});
