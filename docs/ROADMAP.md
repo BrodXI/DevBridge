@@ -27,8 +27,8 @@ Two humans on different networks use their own Claude Code and Codex clients and
 - Test actual two-machine authenticated message and lock contention across different networks. Add developer setup and private room onboarding.
 
 ## Phase 2 — genuine live Claude/Codex integration (in progress)
-- **2A:** opt-in Claude custom channel adapter and explicit receipt protocol; real stdio MCP qualification pending. See [native integration guide](NATIVE_INTEGRATION.md). Research-preview real-client validation remains required.
-- **2B:** managed Codex App Server integration, exact active-turn fencing and local authorization; no existing desktop-session attachment claim.
+- **2A:** opt-in Claude custom channel adapter and explicit receipt protocol; real stdio MCP qualification passed at 5656c91 (run 49076445871). See [native integration guide](NATIVE_INTEGRATION.md). Research-preview real-client validation remains required.
+- **2B (pilot implementation):** managed fresh read-only Codex App Server turn, opt-in metadata-only steering, exact active-turn fencing, explicit MCP receipts and fail-closed handling of server requests. No existing desktop-session attachment claim. Protocol fixture and real relay tests; authenticated client qualification pending.
 - **2C:** genuine two-client acceptance test, session-derived busy/idle, bounded deduplication and co-development policy verification.
 - Claude Code Channels: verify current version and custom channel registration; relay peer events as typed external data, and support outbound reply. Preserve user approval semantics.
 - Codex App Server: launch a managed local server, bind thread and active turn, use supported turn steering and thread/turn notifications; verify whether existing Codex desktop sessions can be safely attached before promising it. Do not scrape credentials or bypass permission requests.

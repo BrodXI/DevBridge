@@ -13,6 +13,7 @@
     "control": "node src/control.mjs",
     "onboard": "node src/onboard.mjs",
     "smoke": "node src/smoke.mjs",
+    "codex-pilot": "node src/codex-pilot.mjs",
     "test": "node --test"
   },
   "dependencies": {
