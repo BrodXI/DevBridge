@@ -207,7 +207,7 @@ export async function createPostgresRelay(raw,{pool,importState,now,rateLimit=12
      }else{
       if(actor.kind==="invite")fail(403,"Invitation may only join");
       result=relay.actAs({id:actor.member_id,operator:actor.kind==="operator"},op,args,requestId);
-      if(op==="status")result={...result,owner:row.owner_id};
+      if(op==="status")result={...result,owner:row.owner_id,credentialRole:actor.kind};
      }
      if(nextState!==undefined)await client.query("UPDATE devbridge_rooms_v1 SET state=$2::jsonb WHERE room_id=$1",[actor.room_id,JSON.stringify(nextState)]);
      return {result};

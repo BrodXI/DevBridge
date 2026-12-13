@@ -2,6 +2,11 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {randomBytes,randomUUID} from "node:crypto";
 import {once} from "node:events";
+import {execFile} from "node:child_process";
+import {promisify} from "node:util";
+import {mkdtempSync,rmSync,readFileSync,writeFileSync} from "node:fs";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
 import pg from "pg";
 import {prepareRooms,createPostgresRelay} from "../src/postgres.mjs";
 import {createRelay} from "../src/relay.mjs";
@@ -158,5 +163,45 @@ test("shared per-member rate limits charge rejected actions and survive rotation
   assert.equal((await r3.act(next.agentToken,"status")).self,c.id);
  }finally{
   try{await p1.query("DELETE FROM devbridge_rooms_v1 WHERE room_id=$1",[a.room])}finally{await Promise.all([p1.end(),p2.end()])}
+ }
+});
+
+test("human onboarding CLI creates and recovers private credentials through HTTP",{skip:!connectionString},async()=>{
+ const a=room(),[owner]=a.members,pool=new pg.Pool({connectionString});
+ const dir=mkdtempSync(join(tmpdir(),"devbridge-onboard-"));
+ const server=makeServer(a,{relay:await createPostgresRelay(a,{pool})});
+ try{
+  server.listen(0,"127.0.0.1");await once(server,"listening");
+  const url="http://127.0.0.1:"+server.address().port;
+  const cli=(args,operator="")=>promisify(execFile)(process.execPath,["src/onboard.mjs",...args],{env:{...process.env,DEVBRIDGE_URL:url,DEVBRIDGE_OPERATOR_TOKEN:operator},timeout:10000});
+  const inviteFile=join(dir,"invite.json"),credentialsFile=join(dir,"credentials.json"),rotatedFile=join(dir,"rotated.json");
+  const invited=await cli(["invite","friend",inviteFile],owner.operatorToken);
+  const invite=JSON.parse(readFileSync(inviteFile,"utf8"));
+  assert.equal(invite.member,"friend");assert.equal(invite.room,a.room);
+  assert.ok(!invited.stdout.includes(invite.inviteToken));
+  const joined=await cli(["join",inviteFile,credentialsFile]);
+  const credentials=JSON.parse(readFileSync(credentialsFile,"utf8"));
+  assert.ok(!joined.stdout.includes(credentials.agentToken)&&!joined.stdout.includes(credentials.operatorToken));
+  // Repeating the command after a successful but potentially unacknowledged join verifies the saved pair.
+  await cli(["join",inviteFile,credentialsFile]);
+  assert.deepEqual(JSON.parse(readFileSync(credentialsFile,"utf8")),credentials);
+  const rotated=await cli(["rotate",rotatedFile],credentials.operatorToken);
+  const next=JSON.parse(readFileSync(rotatedFile,"utf8"));
+  assert.ok(!rotated.stdout.includes(next.agentToken)&&!rotated.stdout.includes(next.operatorToken));
+  await cli(["rotate",rotatedFile],credentials.operatorToken);
+  assert.deepEqual(JSON.parse(readFileSync(rotatedFile,"utf8")),next);
+  const client=token=>makeClient({url,token});
+  await assert.rejects(client(credentials.agentToken)("status"),/401/);
+  assert.equal((await client(next.agentToken)("status")).credentialRole,"agent");
+  assert.equal((await client(next.operatorToken)("status")).credentialRole,"operator");
+  const malformed=join(dir,"malformed.json"),marker="secret-must-not-appear-in-errors";
+  writeFileSync(malformed,marker);
+  await assert.rejects(cli(["join",malformed,join(dir,"unused.json")]),error=>!error.stderr.includes(marker)&&error.stderr.includes("Invalid JSON"));
+  await cli(["revoke","friend"],owner.operatorToken);
+  await assert.rejects(client(next.agentToken)("status"),/401/);
+ }finally{
+  if(server.listening)await new Promise(resolve=>server.close(resolve));
+  rmSync(dir,{recursive:true,force:true});
+  try{await pool.query("DELETE FROM devbridge_rooms_v1 WHERE room_id=$1",[a.room])}finally{await pool.end()}
  }
 });
