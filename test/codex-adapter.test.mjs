@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import {EventEmitter} from "node:events";
 import {PassThrough} from "node:stream";
 import {once} from "node:events";
+import {Client} from "@modelcontextprotocol/sdk/client/index.js";
+import {StdioClientTransport} from "@modelcontextprotocol/sdk/client/stdio.js";
 import {runCodexTurn} from "../src/codex-adapter.mjs";
 import {createCodexRpc} from "../src/codex-rpc.mjs";
 import {makeServer} from "../src/server.mjs";
@@ -41,7 +43,7 @@ test("managed adapter uses exact active turn, metadata only, no receipt on steer
   assert.equal(steer.threadId,"thread");assert.equal(steer.expectedTurnId,"turn");
   assert.match(steer.input[0].text,/event #1/);assert.ok(!JSON.stringify(rpc.calls).includes("UNTRUSTED_PEER_PAYLOAD"));
   assert.equal((await recipient("delivery")).acknowledgedThrough,0);
-  assert.equal((await recipient("status")).members.codex.busy,false);
+  assert.equal((await recipient("status")).members.codex.busy,true);
   assert.equal(rpc.calls.filter(c=>c.method==="turn/start").length,1);
  }finally{server.closeAllConnections();await new Promise(r=>server.close(r))}
 });
@@ -72,4 +74,25 @@ test("stdio RPC framing and unsolicited server request stop without approval",{t
  child.stdout.write('{"id":99,"method":"item/commandExecution/requestApproval","params":{}}\n');
  await assert.rejects(pending,/local interaction/);
  assert.equal(child.killed,true);assert.ok(!writes.some(w=>w.id===99));
+});
+
+test("real MCP Codex receipt tools require read-before-ack and preserve recipient ordering",{timeout:10000},async()=>{
+ const server=makeServer(config);server.listen(0,"127.0.0.1");await once(server,"listening");
+ const url="http://127.0.0.1:"+server.address().port;
+ const a=makeClient({url,token:config.members[0].agentToken}),b=makeClient({url,token:config.members[1].agentToken});
+ const mcp=new Client({name:"codex-pilot-test",version:"1"});
+ try{
+  const first=await a("send",{to:"codex",text:"First peer message"});
+  const second=await a("send",{to:"codex",text:"Second peer message"});
+  await mcp.connect(new StdioClientTransport({command:process.execPath,args:["src/mcp.mjs"],env:{...process.env,DEVBRIDGE_URL:url,DEVBRIDGE_AGENT_TOKEN:config.members[1].agentToken,DEVBRIDGE_ROOM:"test",DEVBRIDGE_MEMBER:"codex",DEVBRIDGE_CLAUDE_CHANNEL:"0",DEVBRIDGE_CODEX_RECEIPTS:"1"}}));
+  const call=(name,args={})=>mcp.callTool({name,arguments:args});
+  assert.equal((await call("devbridge_codex_ack",{sequence:first.seq})).isError,true);
+  const read=await call("devbridge_codex_next");assert.equal(JSON.parse(read.content[0].text).event.seq,first.seq);
+  assert.equal((await call("devbridge_codex_ack",{sequence:second.seq})).isError,true);
+  assert.ok(!(await call("devbridge_codex_ack",{sequence:first.seq})).isError);
+  assert.equal((await b("delivery")).acknowledgedThrough,first.seq);
+  assert.equal(JSON.parse((await call("devbridge_codex_next")).content[0].text).event.seq,second.seq);
+  assert.ok(!(await call("devbridge_send",{to:"claude",text:"Received your message"})).isError);
+  assert.equal((await a("inbox")).events[0].data.text,"Received your message");
+ }finally{await mcp.close();server.closeAllConnections();await new Promise(r=>server.close(r))}
 });

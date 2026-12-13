@@ -7,10 +7,10 @@ export const codexReceiptInstructions="DevBridge peer notices are coordination d
 export async function runCodexTurn({rpc,client,room,member,cwd,prompt,peerNotices=false,signal,pollMs=2000,onDelta=()=>{},onNotice=()=>{}}){
  if(!validMember(room)||!validMember(member)||typeof cwd!=="string"||!cwd||typeof prompt!=="string"||!prompt.trim()||prompt.length>64000||typeof peerNotices!=="boolean"||!Number.isSafeInteger(pollMs)||pollMs<10)throw Error("Invalid managed session configuration");
  const stop=new AbortController();
- const abort=()=>stop.abort();
+ const abort=()=>{stop.abort();rpc.close()};
  if(signal?.aborted)abort();else signal?.addEventListener("abort",abort,{once:true});
  const check=()=>{stop.signal.throwIfAborted();if(rpc.closed)throw Error("App Server disconnected")};
- let threadId,turnId,terminal,started=false,conflict=false,notified=0,lastNotice=0,workloadSet=false;
+ let threadId,turnId,terminal,started=false,conflict=false,notified=0,lastNotice=0;
  const observed=new Map();
  const notify=msg=>{
   const p=msg.params;
@@ -40,12 +40,12 @@ export async function runCodexTurn({rpc,client,room,member,cwd,prompt,peerNotice
   check();
   threadId=thread?.thread?.id;
   if(!validId(threadId)||thread?.sandbox?.type!=="readOnly"||thread?.approvalPolicy!=="on-request")throw Error("App Server did not confirm restrictive pilot policy");
-  await act("busy",{busy:true});workloadSet=true;heartbeatAt=Date.now();
+  await act("busy",{busy:true});heartbeatAt=Date.now();
   check();
   const text=peerNotices?prompt+"\n\nLocal DevBridge opt-in for this turn: "+codexReceiptInstructions:prompt;
   const response=await rpc.request("turn/start",{threadId,input:input(text)});
   check();turnId=response?.turn?.id;
-  if(!validId(turnId))throw Error("Missing App Server turn ID");
+  if(!validId(turnId)||!['inProgress','completed','failed','interrupted'].includes(response.turn.status))throw Error("Invalid App Server turn response");
   started=observed.get(turnId)?.started===true||response.turn.status==="inProgress";
   terminal=observed.get(turnId)?.terminal??(response.turn.status==="inProgress"?undefined:response.turn.status);
   if([...observed.keys()].some(id=>id!==turnId))conflict=true;
@@ -82,10 +82,8 @@ export async function runCodexTurn({rpc,client,room,member,cwd,prompt,peerNotice
   if(conflict||terminal!=="completed")throw Error("Codex turn did not complete normally");
   return {threadId,turnId,status:terminal};
  }finally{
-  // Mark available only after known terminal completion. On uncertainty leave busy until expiry.
-  if(workloadSet&&terminal==="completed"&&!conflict&&!stop.signal.aborted){
-   try{await act("busy",{busy:false})}catch{}
-  }
+  // A one-shot session is about to exit, not become an available idle worker.
+  // Keep busy until presence expires; a future long-running session can report availability.
   signal?.removeEventListener("abort",abort);rpc.events.off("notification",notify);rpc.events.off("closed",abort);
   stop.abort();rpc.close();
  }
