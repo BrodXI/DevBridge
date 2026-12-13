@@ -64,18 +64,18 @@ jobs:
           # Only disposable test credentials; container runs as UID 1000.
           chmod 644 .devbridge/config.json
           umask 077
-          printf '%s\n' 'DEVBRIDGE_DOMAIN=localhost' 'POSTGRES_PASSWORD=test-only-password' 'DATABASE_URL=postgresql://devbridge:test-only-password@db:5432/devbridge' > .devbridge/deploy.env
+          printf '%s\n' 'DEVBRIDGE_DOMAIN=localhost' 'DEVBRIDGE_BIND_ADDRESS=127.0.0.1' 'DEVBRIDGE_HTTP_PORT=18080' 'DEVBRIDGE_HTTPS_PORT=18443' 'POSTGRES_PASSWORD=test-only-password' 'DATABASE_URL=postgresql://devbridge:test-only-password@db:5432/devbridge' > .devbridge/deploy.env
       - name: Start private database, relay and HTTPS gateway
         run: docker compose --env-file .devbridge/deploy.env -f deploy/compose.yml up -d --build --wait --wait-timeout 180
       - name: Trust ephemeral local CA and verify HTTPS streaming
         run: |
           compose=(docker compose --env-file .devbridge/deploy.env -f deploy/compose.yml)
           for i in {1..30}; do
-            if "${compose[@]}" exec -T caddy cat /data/caddy/pki/authorities/local/root.crt > "$RUNNER_TEMP/relay-ca.crt" 2>/dev/null && curl --silent --fail --cacert "$RUNNER_TEMP/relay-ca.crt" https://localhost/ready; then break; fi
+            if "${compose[@]}" exec -T caddy cat /data/caddy/pki/authorities/local/root.crt > "$RUNNER_TEMP/relay-ca.crt" 2>/dev/null && curl --silent --fail --cacert "$RUNNER_TEMP/relay-ca.crt" https://localhost:18443/ready; then break; fi
             sleep 2
           done
-          curl --fail --cacert "$RUNNER_TEMP/relay-ca.crt" https://localhost/ready
-          NODE_EXTRA_CA_CERTS="$RUNNER_TEMP/relay-ca.crt" DEVBRIDGE_URL=https://localhost npm run smoke -- --confirm-disposable .devbridge/config.json
+          curl --fail --cacert "$RUNNER_TEMP/relay-ca.crt" https://localhost:18443/ready
+          NODE_EXTRA_CA_CERTS="$RUNNER_TEMP/relay-ca.crt" DEVBRIDGE_URL=https://localhost:18443 npm run smoke -- --confirm-disposable .devbridge/config.json
       - name: Backup and restore into isolated database
         run: |
           compose=(docker compose --env-file .devbridge/deploy.env -f deploy/compose.yml)
@@ -86,8 +86,11 @@ jobs:
       - name: Verify readiness during database outage
         run: |
           docker compose --env-file .devbridge/deploy.env -f deploy/compose.yml stop db
-          curl --fail --cacert "$RUNNER_TEMP/relay-ca.crt" https://localhost/health
-          test "$(curl --silent --max-time 20 --cacert "$RUNNER_TEMP/relay-ca.crt" -o /dev/null -w '%{http_code}' https://localhost/ready)" = 503
+          curl --fail --cacert "$RUNNER_TEMP/relay-ca.crt" https://localhost:18443/health
+          test "$(curl --silent --max-time 20 --cacert "$RUNNER_TEMP/relay-ca.crt" -o /dev/null -w '%{http_code}' https://localhost:18443/ready)" = 503
+      - name: Inspect failed disposable stack
+        if: failure()
+        run: docker compose --env-file .devbridge/deploy.env -f deploy/compose.yml logs --tail 80
       - name: Tear down disposable stack
         if: always()
         run: docker compose --env-file .devbridge/deploy.env -f deploy/compose.yml down -v --remove-orphans
