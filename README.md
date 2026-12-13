@@ -64,6 +64,9 @@ Acknowledgments are cumulative and only valid for recipient events. Acknowledged
 ## Hosted pilot (Phase 1D)
 See [deployment guide](docs/DEPLOYMENT.md) for Docker Compose, HTTPS, private database networking, health checks, backups and the disposable-room smoke test. The package is prepared for a trusted Linux host; no public instance has been provisioned yet.
 
+## Native AI integration (Phase 2)
+See [native integration guide](docs/NATIVE_INTEGRATION.md) for the opt-in Claude Code research-preview channel, explicit recipient acknowledgment and the planned Codex App Server integration. Plain MCP mode remains unchanged. Actual model-session qualification is still pending.
+
 ## Limitations
 - Leases protect only cooperative bridge callers; unrestricted Studio MCP, manual Team Create edits and arbitrary Luau can bypass them.
 - Place ID is configured, not verified against the active Studio session yet.

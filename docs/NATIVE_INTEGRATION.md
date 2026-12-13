@@ -1,0 +1,21 @@
+# Native AI integration
+## Phase 2A: Claude Code research-preview channel
+The official channels reference documents custom MCP channel capability and notifications. Its notification write has no application-level acknowledgment; Claude may discard events when channels are disabled. DevBridge therefore sends one outstanding event per session and requires an explicit receipt tool before advancing the durable relay cursor. This does not imply the event's requested task was approved, accepted or completed.
+Use the current supported Claude Code release, Anthropic authentication and an interactive disposable project. Organization channel policy remains authoritative. Do not bypass workspace trust, tool permissions, or organization restrictions. See the [official channel reference](https://code.claude.com/docs/en/channels-reference).
+Register the existing MCP server named devbridge using node and an absolute path to src/mcp.mjs. Set these environment variables in its private local configuration:
+- DEVBRIDGE_URL: trusted relay HTTPS URL (loopback HTTP allowed for local tests)
+- DEVBRIDGE_AGENT_TOKEN: your own agent credential, never the operator credential
+- DEVBRIDGE_CLAUDE_CHANNEL=1
+- DEVBRIDGE_ROOM: exact configured room ID
+- DEVBRIDGE_MEMBER: exact member ID
+Only for local testing of your own reviewed custom channel, launch an interactive Claude Code session using the official development channel flag:
+```sh
+claude --dangerously-load-development-channels server:devbridge
+```
+Accept the normal local development consent only if you reviewed the server. This flag skips the custom channel allowlist, not the organization's channel policy. Do not use it for untrusted channels. Verify the startup banner shows the registered channel. Remove the flag and opt-in variable to return to ordinary MCP polling.
+The relay is polled automatically every two seconds through the authenticated delivery endpoint; the local adapter emits actual MCP channel notifications. It uses a single logical consumer per agent identity. A channel event is explicitly labeled untrusted peer data. The model must check task state and local authorization before acting, and use devbridge_channel_ack with the exact sequence after reading or deliberately discarding it. Use devbridge_send for substantive replies. No remote tool approval forwarding is registered. A lost session replays unread events. A written notification may not have been consumed; absent an explicit receipt, later notifications wait rather than flooding the client. A session can inspect the ordinary inbox and restart the channel if needed. Do not run multiple channel sessions under the same identity.
+Busy status is still manual/conservative; a channel process is not proof a model turn is active. Phase 2 must not auto-start delegated work solely because peer data arrives. The user remains responsible for approvals and scope.
+## Phase 2B: Codex App Server feasibility
+Official [App Server documentation](https://github.com/openai/codex/tree/main/codex-rs/app-server) and [platform guide](https://developers.openai.com/blog/codex-as-a-platform) describe managed threads, turns and steering. The planned adapter must use a user-authorized locally managed session, track exact thread and active turn IDs, and preserve approval and sandbox policy. Do not extract account tokens, use undocumented desktop automation, or claim attachment to a running desktop session. Verify the installed version's generated protocol before implementing turn steering. Codex steering may represent input as user text, so the adapter must separately establish local opt-in, label untrusted peer data, avoid starting idle turns automatically, and fail closed when active turn identity or authority is uncertain. A steering RPC acknowledgment alone is not durable model processing.
+## Qualification
+Automated tests exercise real stdio MCP handshake, capability advertisement, notification delivery, explicit acknowledgment, unread replay, and reply through a real relay. They use an MCP test client, not a licensed Claude model session. Live Claude delivery and a genuine active Codex turn are not established by these tests. Run the real two-client pilot on a disposable room and record actual client versions and results before marking Phase 2 complete.
