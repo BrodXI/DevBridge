@@ -12,6 +12,7 @@
     "setup": "node src/setup.mjs",
     "control": "node src/control.mjs",
     "onboard": "node src/onboard.mjs",
+    "smoke": "node src/smoke.mjs",
     "test": "node --test"
   },
   "dependencies": {

@@ -1,0 +1,65 @@
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: devbridge
+      POSTGRES_DB: devbridge
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set a database password}
+    volumes:
+      - db_data:/var/lib/postgresql/data
+    networks: [database]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U devbridge -d devbridge"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+  relay:
+    build:
+      context: ..
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 40s
+    environment:
+      DATABASE_URL: ${DATABASE_URL:?set the database URL}
+      DEVBRIDGE_CONFIG: /run/devbridge/config.json
+      DEVBRIDGE_TRUST_PROXY: "1"
+    volumes:
+      - ../.devbridge/config.json:/run/devbridge/config.json:ro
+    networks: [gateway, database]
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8787/ready',{headers:{'x-devbridge-client-ip':'127.0.0.1'},signal:AbortSignal.timeout(10000)}).then(r=>{if(!r.ok)process.exitCode=1}).catch(()=>{process.exitCode=1})"]
+      interval: 15s
+      timeout: 12s
+      retries: 4
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    environment:
+      DEVBRIDGE_DOMAIN: ${DEVBRIDGE_DOMAIN:?set your HTTPS domain}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks: [gateway]
+    depends_on:
+      relay:
+        condition: service_healthy
+networks:
+  database:
+    internal: true
+  gateway:
+volumes:
+  db_data:
+  caddy_data:
+  caddy_config:

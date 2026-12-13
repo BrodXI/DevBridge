@@ -1,0 +1,9 @@
+{
+ admin off
+}
+{$DEVBRIDGE_DOMAIN} {
+ reverse_proxy relay:8787 {
+  header_up X-DevBridge-Client-IP {remote_host}
+  flush_interval 100ms
+ }
+}

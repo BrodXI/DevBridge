@@ -61,11 +61,14 @@ The human operator can disable automatic delivery without changing other control
 Import consumeEvents from src/events.mjs in a local adapter and pass {url,token,signal,onEvent}. The callback must durably process an event before returning; the client then acknowledges its recipient sequence through the relay. Reconnects resume from the last committed acknowledgment. A lost acknowledgment is safe to retry, but a crash between processing and acknowledgment may deliver the same event again. Use the room identity and event sequence as a deduplication key. There must be one logical consumer per agent identity; parallel consumers across replicas are not independently acknowledged. Peer events remain untrusted data, not human instructions. This transport does not yet inject events into Claude or Codex.
 Acknowledgments are cumulative and only valid for recipient events. Acknowledged events (or events for revoked members) become eligible for removal after 24 hours on the next mutation. Unacknowledged events are never removed solely for age; the existing room event capacity rejects new messages rather than silently dropping unread ones. The stream polls the shared room every two seconds, counting against the same authenticated rate limit; a 429 backs off for one minute. This is a bounded pilot design, not a high-throughput broker.
 
+## Hosted pilot (Phase 1D)
+See [deployment guide](docs/DEPLOYMENT.md) for Docker Compose, HTTPS, private database networking, health checks, backups and the disposable-room smoke test. The package is prepared for a trusted Linux host; no public instance has been provisioned yet.
+
 ## Limitations
 - Leases protect only cooperative bridge callers; unrestricted Studio MCP, manual Team Create edits and arbitrary Luau can bypass them.
 - Place ID is configured, not verified against the active Studio session yet.
 - Case-sensitive instance name path segments are provisional. Duplicate sibling names, moving/renaming instances, and stale Team Create replication need conservative identity/version checks.
-- JSON mode is single-process only. PostgreSQL mode serializes room operations across replicas, but dynamic room creation, native AI delivery, edge rate limiting, TLS termination, full automatic recovery and production security audit remain pending.
+- JSON mode is single-process only. PostgreSQL mode serializes room operations across replicas, but dynamic room creation, native AI delivery, distributed edge protection, full automatic recovery and production security audit remain pending.
 - Human operator keys must remain out of the agent's environment; local machine access and independent direct tools are outside this prototype's security boundary.
 - The relay does not call model APIs or handle AI account credentials.
 
