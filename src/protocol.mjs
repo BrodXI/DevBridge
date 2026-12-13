@@ -4,7 +4,7 @@ export const path=z.array(z.string().min(1).max(128)).min(1).max(64);
 export const body=z.string().trim().min(1).max(12000);
 const ttl=z.number().int().min(10).max(300).default(120);
 export const schemas={
- status:z.object({}).strict(), inbox:z.object({after:z.number().int().nonnegative().default(0)}).strict(),
+ heartbeat:z.object({}).strict(), status:z.object({}).strict(), inbox:z.object({after:z.number().int().nonnegative().default(0)}).strict(),
  send:z.object({to:id,text:body}).strict(), announce:z.object({summary:body,paths:z.array(path).max(64)}).strict(),
  reserve:z.object({paths:z.array(path).min(1).max(64),ttl}).strict(), renew:z.object({lease:id,ttl}).strict(), release:z.object({lease:id}).strict(),
  request:z.object({to:id,text:body}).strict(), complete:z.object({task:id,result:body}).strict(),

@@ -20,3 +20,7 @@ for(const [op,description] of Object.entries(descriptions))server.registerTool("
  catch(e){return {isError:true,content:[{type:"text",text:e.message}]}}
 });
 await server.connect(new StdioServerTransport());
+const heartbeat=()=>client("heartbeat").catch(()=>{});
+void heartbeat();
+const heartbeatTimer=setInterval(heartbeat,15000);
+heartbeatTimer.unref();

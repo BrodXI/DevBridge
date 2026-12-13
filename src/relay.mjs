@@ -7,14 +7,18 @@ const fail=(status,message)=>{throw new BridgeError(status,message)};
 const hash=s=>createHash("sha256").update(s).digest();
 const same=(a,b)=>timingSafeEqual(hash(a),hash(b));
 const overlaps=(a,b)=>a.slice(0,Math.min(a.length,b.length)).every((p,i)=>p===b[i]);
-const defaults=()=>({coordination:true,delegation:"disabled",paused:false,busy:true,plan:null});
+const RECEIPT_TTL=24*60*60*1000, MAX_RECEIPTS=2048, PRESENCE_TTL=45000;
+const defaults=()=>({coordination:true,delegation:"disabled",paused:false,busy:true,plan:null,lastSeenAt:null});
+const online=(member,t)=>Number.isFinite(member.lastSeenAt)&&t>=member.lastSeenAt&&t-member.lastSeenAt<PRESENCE_TTL;
 export function createRelay(raw,{file,now=Date.now}={}){
  const config=configSchema.parse(raw),ids=config.members.map(m=>m.id).sort();
- let state={version:1,room:config.room,placeId:config.placeId,ids,seq:0,members:Object.fromEntries(ids.map(i=>[i,defaults()])),events:[],leases:[],tasks:[]};
+ let state={version:1,room:config.room,placeId:config.placeId,ids,seq:0,members:Object.fromEntries(ids.map(i=>[i,defaults()])),events:[],leases:[],tasks:[],receipts:[]};
  if(file&&existsSync(file)){
   const saved=JSON.parse(readFileSync(file,"utf8"));
   if(saved.version!==1||saved.room!==config.room||saved.placeId!==config.placeId||JSON.stringify(saved.ids)!==JSON.stringify(ids))throw Error("State belongs to another project or membership");
   state=saved;
+  state.receipts??=[];
+  for(const member of Object.values(state.members))member.lastSeenAt??=null;
  }
  function persist(s){
   if(!file)return;
@@ -29,7 +33,7 @@ export function createRelay(raw,{file,now=Date.now}={}){
   }
   fail(401,"Unauthorized");
  }
- function act(token,op,rawArgs={}){
+ function act(token,op,rawArgs={},requestId){
   const actor=authenticate(token),who=actor.id;
   if(!Object.hasOwn(schemas,op))fail(404,"Unknown operation");
   const parsed=schemas[op].safeParse(rawArgs);
@@ -38,6 +42,16 @@ export function createRelay(raw,{file,now=Date.now}={}){
   s.leases=s.leases.filter(l=>l.expiresAt>t);
   if(["settings","decide"].includes(op)&&!actor.operator)fail(403,"Human operator credential required");
   if(actor.operator&&!["settings","decide","status","inbox"].includes(op))fail(403,"Use agent credential");
+  if(requestId!==undefined&&(typeof requestId!=="string"||!/^[a-zA-Z0-9_-]{1,64}$/.test(requestId)))fail(400,"Invalid request ID");
+  const mutation=!["status","inbox","heartbeat"].includes(op);
+  const tracked=mutation&&requestId!==undefined;
+  const fingerprint=tracked?hash(JSON.stringify([op,a])).toString("hex"):null;
+  s.receipts=s.receipts.filter(r=>r.at+RECEIPT_TTL>t);
+  if(tracked){
+   const prior=s.receipts.find(r=>r.who===who&&r.operator===actor.operator&&r.id===requestId);
+   if(prior){if(prior.fingerprint!==fingerprint)fail(409,"Request ID reused with different arguments");return structuredClone(prior.result)}
+   if(s.receipts.length>=MAX_RECEIPTS)fail(503,"Retry receipt capacity reached");
+  }
   const peer=id=>{if(id===who||!Object.hasOwn(s.members,id))fail(404,"Unknown peer");return s.members[id]};
   const emit=(to,kind,data)=>{
    if(s.events.length>=100000)fail(507,"Event limit reached");
@@ -47,7 +61,8 @@ export function createRelay(raw,{file,now=Date.now}={}){
   const enabled=m=>m.coordination&&!m.paused;
   let result;
   switch(op){
-   case "status":return {room:s.room,placeId:s.placeId,self:who,members:s.members,leases:s.leases,tasks:s.tasks.filter(x=>x.from===who||x.to===who)};
+   case "status":return {room:s.room,placeId:s.placeId,self:who,members:Object.fromEntries(ids.map(i=>[i,{...s.members[i],online:online(s.members[i],t)}])),leases:s.leases,tasks:s.tasks.filter(x=>x.from===who||x.to===who)};
+   case "heartbeat":if(!online(self,t))self.busy=true;self.lastSeenAt=t;result={online:true,lastSeenAt:t};break;
    case "inbox":return {events:s.events.filter(e=>e.seq>a.after&&e.to===who).slice(0,100)};
    case "settings":
     Object.assign(self,a);
@@ -55,7 +70,7 @@ export function createRelay(raw,{file,now=Date.now}={}){
      task.state="declined";emit(task.from,"task_decision",{id:task.id,state:task.state,reason:"Recipient settings"});
     }
     result=self;break;
-   case "busy":self.busy=a.busy;result=self;break;
+   case "busy":self.busy=a.busy;self.lastSeenAt=t;result=self;break;
    case "send":
     if(!enabled(self)||!enabled(peer(a.to)))fail(409,"Coordination disabled or paused");
     result=emit(a.to,"message",{text:a.text});break;
@@ -80,7 +95,7 @@ export function createRelay(raw,{file,now=Date.now}={}){
     const target=peer(a.to);
     if(!enabled(self)||!enabled(target)||target.delegation==="disabled")fail(403,"Recipient does not allow delegation");
     if(s.tasks.length>=10000)fail(507,"Task limit reached");
-    const task={id:randomUUID(),from:who,to:a.to,text:a.text,state:target.delegation==="auto"||(target.delegation==="idle"&&!target.busy)?"accepted":"pending",at:t};
+    const task={id:randomUUID(),from:who,to:a.to,text:a.text,state:target.delegation==="auto"||(target.delegation==="idle"&&online(target,t)&&!target.busy)?"accepted":"pending",at:t};
     s.tasks.push(task);emit(a.to,"task_request",task);result=task;break;
    }
    case "decide":{
@@ -96,6 +111,7 @@ export function createRelay(raw,{file,now=Date.now}={}){
    }
   }
   // Serialized check and commit within one process; persist before acknowledging.
+  if(tracked)s.receipts.push({who,operator:actor.operator,id:requestId,fingerprint,at:t,result:structuredClone(result)});
   persist(s);state=s;return structuredClone(result);
  }
  return {act};

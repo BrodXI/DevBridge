@@ -15,7 +15,7 @@ export function makeServer(config,options={}){
    for await(const chunk of req){size+=chunk.length;if(size>65536){reply(413,{error:"Request too large"});return}chunks.push(chunk)}
    let input;try{input=JSON.parse(Buffer.concat(chunks).toString("utf8"))}catch{return reply(400,{error:"Malformed JSON"})}
    if(!input||typeof input.op!=="string")return reply(400,{error:"Operation required"});
-   reply(200,{result:relay.act(req.headers.authorization.slice(7),input.op,input.args)});
+   reply(200,{result:relay.act(req.headers.authorization.slice(7),input.op,input.args,input.requestId)});
   }catch(e){if(e instanceof BridgeError)reply(e.status,{error:e.message});else{console.error("Relay request failed",e?.name);reply(500,{error:"Internal relay failure"})}}
  });
 }

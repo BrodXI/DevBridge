@@ -8,7 +8,21 @@ Two humans on different networks use their own Claude Code and Codex clients and
 - Durable inbox, bidirectional send, announcements, advisory atomic hierarchical leases with TTL and ownership, task request/decision/completion, operator-controlled delegation and pause.
 - Stdio MCP integration with both agents using the same tools, automated tests and GitHub CI.
 
+## Implementation architecture
+- Keep Node.js 22+ and the existing MCP protocol during the first networking milestones; migrate to TypeScript incrementally once the interfaces settle. Prefer PostgreSQL for the hosted, transactional multi-room relay, with explicit migrations. Evaluate WebSockets for low-latency delivery; authenticated replay remains the source of truth.
+- A trusted HTTPS host (Railway or an equivalent service) relays authenticated events between local clients. Each human runs their own AI client and operator controls; the relay never needs model account credentials. Studio connections stay local to the two computers. No hosting vendor or paid deployment is committed yet.
+- Native Claude Code and Codex adapters consume the same event stream and report actual session state. Roblox mutation proxy enforces reservations separately from optional co-development.
+- A later Tauri/React desktop app should wrap the working local clients and operator interface; avoid adding a GUI dependency to the core relay. GitHub Actions qualifies Node 22/24 on Windows/Linux.
+
 ## Phase 1 — two-machine connectivity and security
+### Milestones
+- **1A — Reliable requests and presence (current work):** retry-safe mutations with bounded durable receipts; authenticate before replay; reconnecting MCP process heartbeats; stale idle state cannot silently accept a task. Test lost responses, restart, expiry and credential boundaries.
+- **1B — Durable multi-room storage and onboarding:** transactional database, migration from prototype state, room invitations, membership, revocation/rotation, room isolation and per-identity limits.
+- **1C — Live transport:** authenticated event subscription, recipient cursor/acknowledgment, replay after disconnect, backpressure, retention and reconnect jitter; test concurrent reservations and loss across processes.
+- **1D — Hosted private pilot:** deploy behind HTTPS on a trusted host with durable storage, operational health, safe logging, backups and recovery. Prove both developers can connect from separate networks without exposing model credentials.
+- **Parallel feasibility spike:** check current supported Claude Code channel and Codex App Server capabilities before committing to the Phase 2 adapters. Prove actual active-turn delivery before choosing a desktop integration.
+
+
 - Host private HTTPS relay with durable storage, transactional DB, migrations, token revocation, invitations, room isolation, rate limits, bounded history, idempotency, authenticated reconnect/replay, real presence and heartbeats. No production secrets in Git.
 - Test actual two-machine authenticated message and lock contention across different networks. Add developer setup and private room onboarding.
 

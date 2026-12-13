@@ -31,11 +31,16 @@ PowerShell users can call the same CLI with JSON passed as an argument, using th
 ## AI workflow
 See AGENTS.md and CLAUDE.md. MCP exposes status, inbox, send, announce, reserve, renew, release, request, complete and busy. Incoming messages are fetched manually/polled by agents. No invisible prompt injection or automatic peer task execution is implemented.
 
+## Reliable relay requests (Phase 1A)
+The HTTP client attaches a unique request ID to each mutation and retries a transport failure once with the same ID. The relay stores successful mutation receipts alongside state for up to 24 hours (maximum 2,048 active receipts; new receipt-bearing mutations receive 503 when full). Receipts are scoped to the authenticated member and credential role. Reusing an ID for different arguments returns 409. A replay returns the original response, not renewed authorization; check current task/lease status before acting, especially after reconnect. Legacy callers without request IDs still work but cannot safely retry uncertain mutations.
+MCP connections send an initial heartbeat and a heartbeat every 15 seconds. Status includes online/lastSeenAt; presence expires after 45 seconds and stale idle state never permits idle-mode auto-acceptance. Online means the local bridge process recently checked in, not that a model turn is active; workload is still reported explicitly by the agent.
+This milestone retains single-process JSON persistence. Multi-room transactional storage, live event delivery and a hosted two-machine pilot remain later milestones.
+
 ## Limitations
 - Leases protect only cooperative bridge callers; unrestricted Studio MCP, manual Team Create edits and arbitrary Luau can bypass them.
 - Place ID is configured, not verified against the active Studio session yet.
 - Case-sensitive instance name path segments are provisional. Duplicate sibling names, moving/renaming instances, and stale Team Create replication need conservative identity/version checks.
-- Single process JSON persistence only. No multi-replica deployment, online presence, push notifications, rate limiting, TLS termination, automatic recovery or production security audit yet.
+- Single process JSON persistence only. No multi-replica deployment, live event delivery, rate limiting, TLS termination, full automatic recovery or production security audit yet.
 - Human operator keys must remain out of the agent's environment; local machine access and independent direct tools are outside this prototype's security boundary.
 - The relay does not call model APIs or handle AI account credentials.
 
