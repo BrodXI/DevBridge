@@ -6,14 +6,15 @@ import {spawn,execFileSync} from "node:child_process";
 import {once} from "node:events";
 import {makeServer} from "./server.mjs";
 import {makeClient} from "./client.mjs";
-import {hostConfig,memberConnection,verifyConnection,readPrivate,saveConnection,exportFriend,configureProject,LOCAL_URL,PILOT_PORT,SERVE_PORT,tailscaleOrigin,servePlan,parseConnection} from "./installer-setup.mjs";
+import {hostConfig,memberConnection,verifyConnection,readPrivate,saveConnection,exportFriend,configureProject,LOCAL_URL,PILOT_PORT,SERVE_PORT,tailscaleOrigin,servePlan,parseFriendBundle,selectedMembers,aiFor} from "./installer-setup.mjs";
 const here=dirname(fileURLToPath(import.meta.url));
 if(process.argv[2]==="--self-test"){
  console.log("DevBridge bundled runtime and dependencies OK: "+process.version);
  process.exit(0);
 }
 if(process.platform!=="win32"||!process.env.LOCALAPPDATA||!process.stdin.isTTY)throw Error("Open DevBridge from the Windows Start menu in an interactive terminal");
-const data=join(process.env.LOCALAPPDATA,"DevBridgeData");
+// Version 2 uses a separate pilot namespace; old credentials and state stay untouched.
+const data=join(process.env.LOCALAPPDATA,"DevBridgeData","multi-ai-v2");
 mkdirSync(data,{recursive:true});
 const term=createInterface({input:process.stdin,output:process.stdout});
 const ask=async text=>(await term.question(text)).trim();
@@ -58,64 +59,118 @@ async function privateEndpoint(){
  console.log("In the Tailscale admin console (https://login.tailscale.com/admin/machines), share only this machine with your friend's Tailscale account. They must accept access. Never use Funnel.");
  return origin;
 }
-async function menu(c,project){
- const agent=makeClient({url:c.url,token:c.agentToken}),operator=makeClient({url:c.url,token:c.operatorToken});
- const peer=c.member==="claude"?"codex":"claude";
- console.log("\nConnected as "+c.member+" in "+c.room);
- console.log("Pilot project: "+project);
- console.log("The AI client must be installed and signed in separately. Restart it in this isolated project and approve only the reviewed DevBridge MCP configuration.");
- if(c.member==="claude")console.log('In that directory run: claude --dangerously-load-development-channels server:devbridge (reviewed development channel only).');
- else console.log('For managed active-turn testing, see the installed Native integration guide; ordinary Codex MCP is available from this project.');
- console.log("Do not enable other write-capable MCPs or use your real game. Delegation is disabled by default.");
+async function chooseAIs(role){
  while(true){
-  const choice=await ask("\n1. Check connection  2. Send test message  3. Read inbox  4. Delegation ask/off  5. Show project folder  0. Exit\nChoose: ");
+  const choice=await ask("Which AI(s) will you use?  1. Claude  2. Codex  3. Both  0. Cancel\nChoose: ");
+  if(choice==="0")throw Error("Setup cancelled");
+  const selected={"1":"claude","2":"codex","3":"both"}[choice];
+  if(selected)return selectedMembers(role,selected);
+ }
+}
+async function prepare(connections,selected){
+ // Authenticate every selected identity before saving any local configuration.
+ const verified=[];
+ for(const id of selected){
+  const c=connections.find(c=>c.member===id);
+  if(!c)throw Error("Connection file does not include "+id);
+  verified.push(await verifyConnection(c));
+ }
+ return verified.map(c=>{
+  saveConnection(data,c);
+  return {c,project:configureProject(data,c,process.execPath,wrapper)};
+ });
+}
+async function chooseEntry(entries){
+ if(entries.length===1)return entries[0];
+ while(true){
+  const choice=await ask("Local AI: "+entries.map((e,i)=>(i+1)+". "+e.c.member).join("  ")+"  0. Back\nChoose: ");
+  if(choice==="0")return null;
+  if(/^[1-9][0-9]*$/.test(choice)&&entries[Number(choice)-1])return entries[Number(choice)-1];
+ }
+}
+async function menu(entries){
+ console.log("\nConnected to "+entries[0].c.room);
+ for(const {c,project} of entries){
+  console.log(c.member+" pilot project: "+project);
+  if(aiFor(c.member)==="claude")console.log("  Claude: run claude --dangerously-load-development-channels server:devbridge in this folder (reviewed channel only).");
+  else console.log("  Codex: ordinary MCP in this folder; see Native Integration Guide for managed active-turn testing.");
+ }
+ console.log("Both AIs can run at once using their own pilot folders. AI clients must be separately installed and signed in. Review MCP trust prompts; do not use other write-capable MCPs or your real game. Delegation defaults off.");
+ while(true){
+  const choice=await ask("\n1. Check all connections  2. Send test message  3. Read inbox  4. Delegation ask/off  5. Show AI project folder  0. Exit\nChoose: ");
   if(choice==="0")return;
+  if(!["1","2","3","4","5"].includes(choice))continue;
   try{
-   if(choice==="1"){const s=await agent("status");console.log("Room "+s.room+" | place "+s.placeId+" | peer "+(s.members[peer]?.online?"recently connected":"not recently connected"))}
-   if(choice==="2"){const message=await ask("Test message (not an AI instruction): ");if(message)console.log("Sent event #"+(await agent("send",{to:peer,text:message})).seq)}
-   if(choice==="3"){const {events}=await agent("inbox");for(const e of events)console.log("#"+e.seq+" "+e.kind+" from "+e.from+": "+JSON.stringify(e.data));if(!events.length)console.log("Inbox empty. This view does not acknowledge events.")}
-   if(choice==="4"){const choice=await ask("Type ask for human approval, or disabled: ");if(["ask","disabled"].includes(choice))await operator("settings",{delegation:choice});console.log("No automatic delegation enabled.")}
+   if(choice==="1"){
+    for(const {c} of entries){
+     const s=await makeClient({url:c.url,token:c.agentToken})("status");
+     console.log(c.member+" | room "+s.room+" | place "+s.placeId);
+     for(const [id,m] of Object.entries(s.members))console.log("  "+id+": "+(m.online?"recently connected":"not recently connected"));
+    }
+    continue;
+   }
+   const entry=await chooseEntry(entries);if(!entry)continue;
+   const {c,project}=entry,agent=makeClient({url:c.url,token:c.agentToken}),operator=makeClient({url:c.url,token:c.operatorToken});
+   if(choice==="2"){
+    const status=await agent("status");
+    const peers=Object.keys(status.members).filter(id=>id!==c.member&&!status.members[id].revoked);
+    const index=await ask("Send to: "+peers.map((id,i)=>(i+1)+". "+id).join("  ")+"  0. Back\nChoose: ");
+    if(!/^[1-9][0-9]*$/.test(index)||!peers[Number(index)-1])continue;
+    const message=await ask("Test message (not an AI instruction): ");
+    if(message)console.log("Sent event #"+(await agent("send",{to:peers[Number(index)-1],text:message})).seq);
+   }
+   if(choice==="3"){
+    const {events}=await agent("inbox");
+    for(const e of events)console.log("#"+e.seq+" "+e.kind+" from "+e.from+": "+JSON.stringify(e.data));
+    if(!events.length)console.log("Inbox empty. This view does not acknowledge events.");
+   }
+   if(choice==="4"){
+    const choice=await ask("Type ask for human approval, or disabled: ");
+    if(["ask","disabled"].includes(choice))await operator("settings",{delegation:choice});
+    console.log("No automatic delegation enabled.");
+   }
    if(choice==="5")await run("explorer.exe",[project]).catch(()=>{console.log(project)});
   }catch(e){console.log("Operation failed: "+(e.status??e.name))}
  }
 }
+
 try{
  console.log("\n======================================\n  DevBridge | Private Pilot Setup\n======================================\n");
- console.log("1. Host (Claude) - keep this window open\n2. Join (Codex) - import your friend's connection file\n0. Exit");
+ console.log("1. Host - keep this window open\n2. Join - import your friend's connection file\n0. Exit");
  const mode=await ask("Choose: ");
  if(mode==="1"){
+  const selected=await chooseAIs("host");
   const placeId=await ask("Disposable Roblox place ID (use 123456789 for communication-only test): ");
   const cfg=hostConfig(data,placeId);
   server=makeServer(cfg,{file:join(data,"host-state.json")});
   server.listen(PILOT_PORT,"127.0.0.1");await once(server,"listening");
-  const local=await verifyConnection(memberConnection(cfg,"claude",LOCAL_URL));
-  const file=saveConnection(data,local);
-  const project=configureProject(data,local,process.execPath,wrapper);
+  const local=await prepare(selected.map(id=>memberConnection(cfg,id,LOCAL_URL)),selected);
   console.log("Local relay ready. No public ports were opened.");
   if(await yes("Connect a friend remotely using optional Tailscale?")){
    try{
     const origin=await privateEndpoint();
     // Verify the actual HTTPS endpoint with our own credential before exporting the friend's.
-    await verifyConnection(memberConnection(cfg,"claude",origin),{remote:true});
-    const friend=exportFriend(data,memberConnection(cfg,"codex",origin));
+    await verifyConnection(memberConnection(cfg,selected[0],origin),{remote:true});
+    const friendConnections=selectedMembers("join","both").map(id=>memberConnection(cfg,id,origin));
+    const friend=exportFriend(data,friendConnections);
     console.log("Privately send ONLY this file to your friend:\n"+friend);
-    console.log("It contains their secret credentials. Do not post it publicly or send host.json.");
+    console.log("It contains both of their AI credential pairs. They may choose either AI or both. Do not post it publicly or send host.json.");
    }catch(e){console.log("Remote setup not completed: "+e.message+"\nLocal relay is ready. Sign in/enable HTTPS/share access and reopen this wizard to retry.")}
   }
-  await menu(local,project);
+  await menu(local);
  }else if(mode==="2"){
   const file=(await ask("Path to the private .devbridge.json file (drag into terminal): ")).replace(/^"(.*)"$/,"$1");
-  const incoming=parseConnection(readPrivate(resolve(file)),{remote:true});
-  if(incoming.member!=="codex")throw Error("Expected friend/Codex connection file");
+  const raw=readPrivate(resolve(file));
+  if(raw.version===1)throw Error("This is an old single-AI connection file. Ask the host to install the updated DevBridge and generate a new file.");
+  const bundle=parseFriendBundle(raw),incoming=bundle.connections[0];
+  const selected=await chooseAIs("join");
   if(!await yes("Trust the host at "+incoming.url+" for room "+incoming.room+"?"))throw Error("Join cancelled");
   if(new URL(incoming.url).hostname.endsWith(".ts.net")){
    const exe=await ensureTailscale();tailscaleOrigin(tsJson(exe,["status","--json"]));
    console.log("Make sure the host has shared its machine with your Tailscale account and you accepted access.");
   }
-  const connection=await verifyConnection(incoming,{remote:true});
-  saveConnection(data,connection);
-  const project=configureProject(data,connection,process.execPath,wrapper);
-  await menu(connection,project);
+  const entries=await prepare(bundle.connections,selected);
+  await menu(entries);
  }
 }catch(e){
  console.log("\nSetup stopped: "+(e.code==="EADDRINUSE"?"DevBridge's local port is in use. Close the other host wizard first.":e.name==="ZodError"?"Invalid private connection or place ID.":e.message));

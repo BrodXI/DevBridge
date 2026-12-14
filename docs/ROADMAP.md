@@ -46,7 +46,7 @@ Two humans on different networks use their own Claude Code and Codex clients and
 Task graph, consultation and peer-review requests, role assignment, interfaces, task cancellation, workload awareness, maximum concurrency, cycle prevention, user priority, acceptance and completion callbacks, structured results, joint testing, dependency notices and bounded project memory. User switches for each type; permission changes prevent new work and safely stop existing delegated work, not unrelated human tasks.
 
 ## Phase 5 — desktop application and deployment
-Early Windows pilot installer: bundled runtime, Host/Join guided setup, private friend file, optional Tailscale Serve and isolated MCP configs. Full desktop UI, signing, automatic update and authenticated two-computer validation remain later gates.
+Early Windows pilot installer: bundled runtime, Host/Join guided setup with independent Claude/Codex/both selection, four distinct agent identities, private friend file, optional Tailscale Serve and isolated MCP configs. Full desktop UI, signing, automatic update and authenticated two-computer validation remain later gates.
 Simple setup for both developers, private project rooms, dashboard, settings, visible approvals, activity logs, emergency stop, installers and update signing. Evaluate TypeScript migration, Fastify, WebSockets, PostgreSQL and Tauri only as complexity justifies them.
 
 ## Acceptance gates
