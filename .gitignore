@@ -2,3 +2,6 @@ node_modules/
 .devbridge/
 .env*
 *.log
+
+installer-stage/
+dist/

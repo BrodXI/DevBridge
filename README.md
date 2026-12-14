@@ -4,6 +4,9 @@ An experimental cross-provider coordination layer for Claude Code and Codex deve
 
 **Status: 0.1.0 coordination prototype. Not safe as the only protection for production Studio edits.** It supports private room provisioning and agent identities, persistent messages, intended-edit announcements, hierarchical advisory leases, and permission-controlled help requests through actual stdio MCP tools. Push delivery into active AI sessions and an enforced Roblox MCP proxy are not implemented yet.
 
+## Windows pilot installer
+See [Windows installer guide](docs/WINDOWS_INSTALLER.md). The installer bundles Node.js and dependencies, provides Host/Join setup and optional private Tailscale connectivity, and creates isolated MCP project configurations. Native model sessions and production Studio enforcement remain unqualified.
+
 ## Quick start (local)
 Requires Node.js 22 or newer.
 ```sh
