@@ -13,6 +13,8 @@ $license = Join-Path (Split-Path $node) 'LICENSE'
 if (!(Test-Path -LiteralPath $license)) { throw 'Node distribution LICENSE missing' }
 Copy-Item -LiteralPath $license -Destination (Join-Path $stage 'NODE-LICENSE.txt')
 Copy-Item -Path src,docs,node_modules,package.json,package-lock.json,README.md,AGENTS.md,CLAUDE.md -Destination $stage -Recurse
+& dotnet build (Join-Path $root 'desktop\DevBridge.Desktop.csproj') -c Release -p:Platform=x64 -o $stage
+if ($LASTEXITCODE -ne 0 -or !(Test-Path (Join-Path $stage 'DevBridge.exe'))) { throw 'Desktop build failed' }
 & (Join-Path $stage 'node.exe') (Join-Path $stage 'src\windows-wizard.mjs') --self-test
 if ($LASTEXITCODE -ne 0) { throw 'Bundled runtime smoke test failed' }
 $compiler = Join-Path "${env:ProgramFiles(x86)}" 'Inno Setup 6\ISCC.exe'

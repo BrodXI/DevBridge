@@ -1,7 +1,7 @@
 # DevBridge roadmap
 
 ## Product contract
-Two humans on different networks use their own Claude Code and Codex clients and the same Roblox Team Create place. Each agent automatically announces work, exchanges messages both ways during active development, negotiates interfaces and edits compatibly. Either may request co-development, review or consultation. Each human independently controls delegation, approvals, idle help, live message delivery, pause and shared project memory. Disabling co-development must not disable conflict protection. No additional model API key should be required merely to relay messages; supported local client integrations must be used, not account-token extraction.
+Two humans on different networks use their own Claude Code and Codex clients on a shared project. Roblox Studio Team Create is an optional integration, not a prerequisite for general co-development. Each agent automatically announces work, exchanges messages both ways during active development, negotiates interfaces and edits compatibly. Either may request co-development, review or consultation. Each human independently controls delegation, approvals, idle help, live message delivery, pause and shared project memory. Disabling co-development must not disable conflict protection. No additional model API key should be required merely to relay messages; supported local client integrations must be used, not account-token extraction.
 
 ## Phase 0 — implemented foundation
 - Single-room relay, stable member identity, unique separate agent/operator tokens, HTTPS requirement for nonlocal clients.
@@ -35,7 +35,7 @@ Two humans on different networks use their own Claude Code and Codex clients and
 - Durable recipient acknowledgements, delivery deduplication, bounded messages, loop prevention, priority and backpressure. Busy/idle should derive from actual session events. Peer messages must never masquerade as human instructions. Incoming requests should not launch work unless policy permits and the user has authorized that scope.
 - Test genuine Claude -> active Codex -> active Claude and reverse direction without either human manually copying messages. Test disconnected and idle clients.
 
-## Phase 3 — Roblox Studio Team Create (mandatory before production)
+## Phase 3 — optional Roblox Studio Team Create integration
 - Use Roblox Studio official MCP on each computer. Verify universe/place identity against the actual connected Studio edit session, not a user-supplied string alone. Both clients must point at the same place in Team Create.
 - Implement a default-deny MCP proxy for mutations, tool inventory and capability audit. Never allow arbitrary execute_luau, subagent or unknown tool to bypass write checks. Prefer constrained typed mutations; serialize broad operations conservatively.
 - Use canonical instance identity where supported, conservative ancestor locks for structural edits, handle duplicate names and concurrent rename/delete, version/source preconditions and read-after-write verification. Validate lease coverage at execution, renew through long operations, fence expired writers, fail closed if relay unavailable; handle operation outcomes that are uncertain after disconnect. If Studio cannot provide an atomic compare-and-write/fencing primitive, document that limitation and choose a safe serialization boundary or block the operation.
@@ -44,21 +44,21 @@ Two humans on different networks use their own Claude Code and Codex clients and
 
 ## Phase 4 — co-development (prioritized ahead of Phase 3 at user request)
 - **4A:** structured implementation/consultation/review requests, per-type human settings, bounded concurrency/queues, progress and cancellation, human approval menu. CI qualified at 12a7702 (49426577797); real model pilot pending. No automatic model launch or forced external stop.
-- **4B.1:** immutable requester-owned prerequisite graph, ready/waiting/failed status, dependency notices, structured handoff results and per-agent opt-in versioned project notes. CI qualified at a9731f8 (49427354206). **4B.2:** atomic bounded multi-agent plans, independent linked review verdicts, explicit handoff and operator reassignment; implementation in qualification.
-- **4C:** operator-approved single-task managed read-only launch/stop and durable execution fencing; automated qualification and real authenticated two-computer pilot are separate gates. Phase 3 remains mandatory before production Studio edits.
+- **4B.1:** immutable requester-owned prerequisite graph, ready/waiting/failed status, dependency notices, structured handoff results and per-agent opt-in versioned project notes. CI qualified at a9731f8 (49427354206). **4B.2:** atomic bounded multi-agent plans, independent linked review verdicts, explicit handoff and operator reassignment; CI qualified at 4333386 (49429945475).
+- **4C:** operator-approved single-task managed read-only launch/stop and durable execution fencing; automated qualification and real authenticated two-computer pilot are separate gates. Phase 3 is required only if using DevBridge as protection for production Studio edits; it is optional for general coding.
 Task graph, consultation and peer-review requests, role assignment, interfaces, task cancellation, workload awareness, maximum concurrency, cycle prevention, user priority, acceptance and completion callbacks, structured results, joint testing, dependency notices and bounded project memory. User switches for each type; permission changes prevent new work and safely stop existing delegated work, not unrelated human tasks.
 
 ## Phase 5 — desktop application and deployment
-Early Windows pilot installer: bundled runtime, Host/Join guided setup with independent Claude/Codex/both selection, four distinct agent identities, private friend file, optional Tailscale Serve and isolated MCP configs. Full desktop UI, signing, automatic update and authenticated two-computer validation remain later gates.
+Early Windows pilot installer: bundled runtime, Host/Join guided setup with independent Claude/Codex/both selection, four distinct agent identities, private friend file, optional Tailscale Serve and isolated MCP configs. 0.2.0 desktop pilot: native WebView2 dashboard, general Host/Join without Studio ID, local-only operator control service, agent presence, inbox, task board, shared notes, permissions, and managed execution. Signing, automatic update and authenticated two-computer validation remain later gates.
 Simple setup for both developers, private project rooms, dashboard, settings, visible approvals, activity logs, emergency stop, installers and update signing. Evaluate TypeScript migration, Fastify, WebSockets, PostgreSQL and Tauri only as complexity justifies them.
 
 ## Acceptance gates
 1. Two independent computers, different networks and real clients join same authorized room.
 2. Active Claude and Codex automatically notify each other of intended tasks and respond both ways without manual polling or copying.
-3. Both operate on same disposable Roblox Team Create place; disjoint changes succeed, overlapping edits are rejected before mutation, structural conflicts and stale versions handled.
+3. Optional Studio integration gate only: both operate on same disposable Roblox Team Create place; disjoint changes succeed, overlapping edits are rejected before mutation, structural conflicts and stale versions handled.
 4. Co-development denied by default; toggles, explicit approvals, idle and auto settings obeyed; no peer overrides direct user instructions.
 5. Reconnection and replay, duplicate events, expired leases, disconnect mid-write, cancellation, cross-room isolation and hostile peer text tested.
-6. No production rollout until all gates pass.
+6. No production rollout until the applicable gates pass. The Studio-specific gate does not block general collaboration.
 
 ## References
 - https://create.roblox.com/docs/studio/mcp

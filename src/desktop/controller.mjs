@@ -45,7 +45,7 @@ export function createController({data,nodePath=process.execPath,port=PILOT_PORT
   for(const [id,entry] of next)entries.set(id,entry);
  }
  function state(){
-  return {role,room:entries.values().next().value?.c.room??null,placeId:entries.values().next().value?.c.placeId??null,localAgents:[...entries].map(([id,e])=>({id,provider:aiFor(id),project:e.project,url:e.c.url})),hasHost:existsSync(join(data,"host.json")),savedJoin:["join-claude","join-codex"].filter(id=>existsSync(join(data,id+".connection.json"))),friendFile,tailscaleInstalled:Boolean(tsPath()),running:[...runs].map(([member,v])=>({member,task:v.task,phase:v.phase,output:v.phase==="review"?v.output:undefined,error:v.error}))};
+  return {role,room:entries.values().next().value?.c.room??null,placeId:entries.values().next().value?.c.placeId??null,localAgents:[...entries].map(([id,e])=>({id,provider:aiFor(id),project:e.project,url:e.c.url})),hasHost:existsSync(join(data,"host.json")),savedJoin:["join-claude","join-codex"].filter(id=>existsSync(join(data,id+".connection.json"))),friendFile,tailscaleInstalled:Boolean(tsPath()),running:[...runs].map(([member,v])=>({member,task:v.task,phase:v.phase,verifies:v.verifies,output:v.phase==="review"?v.output:undefined,error:v.error}))};
  }
  async function setup(a){
   assert(!closing&&!role,"Already connected. Restart the dashboard to change connection.");

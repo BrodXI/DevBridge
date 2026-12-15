@@ -23,3 +23,6 @@ The Tasks menu shows prerequisite readiness. The Shared project notes menu allow
 
 ## Full Phase 4 pilot (0.1.4)
 Use Tasks / approvals / cancellation to approve or reassign pending requests, and Managed task execution to enable and launch individually approved read-only tasks or recover a confirmed stopped run. AIs can use work_plan and handoff through MCP. Native AI executables must already be installed and signed in. Both computers should upgrade together; no new connection file is needed. The authenticated two-machine pilot and real Studio enforcement remain unqualified.
+
+## Graphical desktop (0.2.0)
+Open DevBridge from Start or the desktop shortcut. The native dashboard replaces the terminal wizard as the default UI. Microsoft Edge WebView2 Runtime is required. Existing v2 rooms and connection files remain compatible. Roblox place ID is optional; general projects use the existing numeric partition internally. See DESKTOP.md. The terminal wizard remains available as a fallback; do not run both host programs together.

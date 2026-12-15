@@ -1,8 +1,11 @@
 # DevBridge
 
-An experimental cross-provider coordination layer for Claude Code and Codex developing the same Roblox Studio Team Create place from separate computers.
+A cross-provider co-development bridge for Claude Code and Codex on separate computers. Use it for general coding and collaboration; Roblox Studio Team Create integration is optional.
 
-**Status: 0.1.0 coordination prototype. Not safe as the only protection for production Studio edits.** It supports private room provisioning and agent identities, persistent messages, intended-edit announcements, hierarchical advisory leases, and permission-controlled help requests through actual stdio MCP tools. Push delivery into active AI sessions and an enforced Roblox MCP proxy are not implemented yet.
+**Status: 0.2.0 desktop pilot.** Private rooms, Claude/Codex adapters, co-development tasks, shared knowledge, managed read-only execution and a graphical dashboard. Authenticated two-computer AI sessions remain unqualified. Reservations are advisory; no production edit enforcement.
+
+## Windows desktop application
+The installed DevBridge shortcut opens a native Windows dashboard with Host/Join setup, agent status, inbox, task board, shared notes, permissions and managed-session controls. Microsoft Edge WebView2 Runtime is required (normally present on Windows 11). Studio is not required. See [desktop guide](docs/DESKTOP.md).
 
 ## Windows pilot installer
 See [Windows installer guide](docs/WINDOWS_INSTALLER.md). The installer bundles Node.js and dependencies, provides independent Host/Join and Claude/Codex/both selection, plus optional private Tailscale connectivity, and creates isolated MCP project configurations. Native model sessions and production Studio enforcement remain unqualified.
@@ -15,7 +18,7 @@ npm test
 npm run setup -- 123456789 roblox-dev claude codex
 npm start
 ```
-Replace the example place ID with the real Team Create place ID. The setup command generates separate random agent and human-operator tokens into ignored .devbridge/config.json. Never commit or paste them into AI prompts. Share only each developer's two credentials securely. A relay host can see all messages and credentials; choose a trusted host.
+The legacy numeric placeId field is a room partition. For general coordination keep the example ID; use a disposable Studio place ID only when testing the optional Studio integration. The setup command generates separate random agent and human-operator tokens into ignored .devbridge/config.json. Never commit or paste them into AI prompts. Share only each developer's two credentials securely. A relay host can see all messages and credentials; choose a trusted host.
 
 ## Connect agents
 Add a local stdio MCP server named devbridge in each client using command node and an absolute argument path to src/mcp.mjs in that developer's clone. Pass DEVBRIDGE_URL and DEVBRIDGE_AGENT_TOKEN in the client MCP environment. Do not put the operator token in the AI's environment. Keep the existing Studio MCP for now only in a disposable test place. The relay accepts remote clients over HTTPS only; local HTTP is restricted to loopback by the client. For a remote pilot, deploy one relay instance behind a trusted TLS reverse proxy with durable storage and private access. No deployment is provisioned by this repo yet.
