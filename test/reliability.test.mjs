@@ -21,7 +21,14 @@ test("successful receipts survive restart, are immutable and scoped to member an
   const b=createRelay(config,{file,now:()=>t}).act;
   assert.deepEqual(b(c.agentToken,"request",{to:x.id,text:"Review"},"same-id"),first);
   assert.equal(b(c.agentToken,"status").tasks[0].state,"accepted");
-  assert.equal(b(x.agentToken,"inbox").events.length,1);
+  assert.equal(b(x.operatorToken,"decide",{task:first.id,accept:true},"same-id").state,"accepted");
+  const assignedEvents=b(x.agentToken,"inbox").events;
+  assert.deepEqual(assignedEvents.map(e=>e.kind),["task_request","task_decision"]);
+  assert.equal(assignedEvents[1].data.id,first.id);
+  assert.equal(assignedEvents[1].data.state,"accepted");
+  const requesterEvents=b(c.agentToken,"inbox").events;
+  assert.deepEqual(requesterEvents.map(e=>e.kind),["task_decision"]);
+  assert.equal(requesterEvents[0].data.id,first.id);
   throwsStatus(()=>b(c.agentToken,"request",{to:x.id,text:"Other"},"same-id"),409);
   throwsStatus(()=>b("invalid","request",{to:x.id,text:"Review"},"same-id"),401);
   throwsStatus(()=>b(x.agentToken,"decide",{task:first.id,accept:true},"same-id"),403);
