@@ -290,3 +290,19 @@ test("dependency handoffs and versioned notes survive replica changes",{skip:!co
   assert.deepEqual((await r2.act(x.agentToken,"memory_list")).notes,[]);
  }finally{try{await p1.query("DELETE FROM devbridge_rooms_v1 WHERE room_id=$1",[a.room])}finally{await Promise.all([p1.end(),p2.end()])}}
 });
+
+test("atomic plan and managed execution fences hold across PostgreSQL replicas",{skip:!connectionString,timeout:15000},async()=>{
+ const a=room(),[c,x]=a.members,p1=new pg.Pool({connectionString}),p2=new pg.Pool({connectionString});
+ try{
+  const r1=await createPostgresRelay(a,{pool:p1}),r2=await createPostgresRelay(a,{pool:p2});
+  await r1.act(x.operatorToken,"settings",{delegation:"auto",managedExecution:true});
+  const {tasks:[task]}=await r1.act(c.agentToken,"work_plan",{steps:[{key:"review",to:x.id,text:"Review",kind:"review"}]});
+  const attempts=await Promise.allSettled([r1,r2].map((r,i)=>r.act(x.operatorToken,"run_begin",{task:task.id,run:"run"+i,expectedAssignment:1})));
+  assert.equal(attempts.filter(v=>v.status==="fulfilled").length,1);
+  const winner=attempts.find(v=>v.status==="fulfilled").value;
+  await r2.act(c.operatorToken,"cancel",{task:task.id,reason:"stop"});
+  await assert.rejects(r1.act(x.operatorToken,"run_end",{task:task.id,run:winner.run,outcome:"finished",result:"late"}),e=>e.status===409);
+  await r1.act(x.operatorToken,"run_end",{task:task.id,run:winner.run,outcome:"stopped"});
+  assert.equal((await r2.act(x.agentToken,"status")).tasks[0].execution.state,"stopped");
+ }finally{try{await p1.query("DELETE FROM devbridge_rooms_v1 WHERE room_id=$1",[a.room])}finally{await Promise.all([p1.end(),p2.end()])}}
+});

@@ -11,7 +11,7 @@ const overlaps=(a,b)=>a.slice(0,Math.min(a.length,b.length)).every((p,i)=>p===b[
 const RECEIPT_TTL=24*60*60*1000, MAX_RECEIPTS=2048, PRESENCE_TTL=45000;
 const EVENT_RETENTION=24*60*60*1000;
 const MAX_ACCEPTED=2,MAX_PENDING=16,MAX_OUTGOING=8,MAX_PROGRESS=20,MAX_NOTES=64,MAX_OWN_NOTES=16;
-export const memberDefaults=()=>({coordination:true,delegation:"disabled",paused:false,busy:true,plan:null,lastSeenAt:null,liveDelivery:true,acknowledgedThrough:0,taskKinds:[...taskKinds],memoryEnabled:false});
+export const memberDefaults=()=>({coordination:true,delegation:"disabled",paused:false,busy:true,plan:null,lastSeenAt:null,liveDelivery:true,acknowledgedThrough:0,taskKinds:[...taskKinds],memoryEnabled:false,managedExecution:false});
 const online=(member,t)=>Number.isFinite(member.lastSeenAt)&&t>=member.lastSeenAt&&t-member.lastSeenAt<PRESENCE_TTL;
 // The database adapter authenticates under its room transaction before calling actAs.
 export function createRoomEngine({room,placeId,ids:memberIds},{file,now=Date.now,initialState,onCommit}={}){
@@ -28,6 +28,8 @@ export function createRoomEngine({room,placeId,ids:memberIds},{file,now=Date.now
   state.notes??=[];
   if(!Array.isArray(state.notes)||state.notes.length>MAX_NOTES||new Set(state.notes.map(n=>n.id)).size!==state.notes.length||state.notes.some(n=>!n||!id.safeParse(n.id).success||!ids.includes(n.author)||!Number.isSafeInteger(n.version)||n.version<1||!["interface","decision","finding"].includes(n.kind)||typeof n.title!=="string"||n.title.length>120||typeof n.text!=="string"||n.text.length>2000))throw Error("Invalid persisted notes");
   for(const member of Object.values(state.members)){
+   member.managedExecution??=false;
+   if(typeof member.managedExecution!=="boolean")throw Error("Invalid managed execution policy");
    member.memoryEnabled??=false;
    if(typeof member.memoryEnabled!=="boolean")throw Error("Invalid memory policy");
    member.taskKinds??=[...taskKinds];
@@ -50,8 +52,8 @@ export function createRoomEngine({room,placeId,ids:memberIds},{file,now=Date.now
   if(!parsed.success)fail(400,"Invalid arguments: "+parsed.error.issues.map(i=>i.message).join("; "));
   const a=parsed.data,s=structuredClone(state),t=now(),self=s.members[who];
   s.leases=s.leases.filter(l=>l.expiresAt>t);
-  if(["settings","decide"].includes(op)&&!actor.operator)fail(403,"Human operator credential required");
-  if(actor.operator&&!["settings","decide","cancel","status","inbox","memory_list","memory_remove"].includes(op))fail(403,"Use agent credential");
+  if(["settings","decide","reassign","run_begin","run_end"].includes(op)&&!actor.operator)fail(403,"Human operator credential required");
+  if(actor.operator&&!["settings","decide","cancel","status","inbox","memory_list","memory_remove","reassign","run_begin","run_end"].includes(op))fail(403,"Use agent credential");
   if(requestId!==undefined&&(typeof requestId!=="string"||!/^[a-zA-Z0-9_-]{1,64}$/.test(requestId)))fail(400,"Invalid request ID");
   const mutation=!["status","inbox","heartbeat","delivery","ack","memory_list"].includes(op);
   // Check opt-in before replay, so revoked memory access cannot retrieve an old write receipt.
@@ -73,8 +75,8 @@ export function createRoomEngine({room,placeId,ids:memberIds},{file,now=Date.now
   };
   const taskBy=id=>{const task=s.tasks.find(x=>x.id===id);if(!task||![task.from,task.to].includes(who))fail(404,"Unknown task");return task};
   const enabled=m=>m.coordination&&!m.paused&&!m.revoked;
-  const graphChanges=["settings","decide","cancel","complete"].includes(op);
-  const beforeGraph=graphChanges||op==="request"||op==="status"?dependencyStates(s.tasks):null;
+  const graphChanges=["settings","decide","cancel","complete","handoff","reassign","run_end"].includes(op);
+  const beforeGraph=graphChanges||op==="request"||op==="work_plan"||op==="status"?dependencyStates(s.tasks):null;
   const activeTask=task=>["pending","accepted"].includes(task.state);
   const typeOf=task=>task.kind??"implementation";
   const allows=(m,kind)=>enabled(m)&&m.delegation!=="disabled"&&m.taskKinds.includes(kind);
@@ -86,9 +88,42 @@ export function createRoomEngine({room,placeId,ids:memberIds},{file,now=Date.now
    emit(to,"task_decision",data);
    if(actor.operator)emit(who,"task_decision",data);
   };
+  const running=task=>task.execution?.state==="running";
+  const assignment=task=>task.assignment??1;
+  const ensureAssigned=task=>{
+   if(task.to!==who||task.state!=="accepted")fail(409,"Only assigned agent may act on an accepted task");
+   if(!allows(self,typeOf(task))||!enabled(s.members[task.from]))fail(403,"Task no longer authorized");
+  };
+  function createTask(args,extra={},graph=dependencyStates(s.tasks)){
+   const target=peer(args.to),kind=args.kind??"implementation";
+   if(!enabled(self)||!allows(target,kind))fail(403,"Recipient does not allow this task type");
+   if(s.tasks.length>=10000)fail(507,"Task limit reached");
+   if(s.tasks.filter(task=>task.from===who&&activeTask(task)).length>=MAX_OUTGOING)fail(409,"Too many outstanding requests");
+   if(s.tasks.filter(task=>task.to===args.to&&task.state==="pending").length>=MAX_PENDING)fail(409,"Recipient queue is full");
+   const dependsOn=args.dependsOn??[];
+   for(const dependency of dependsOn){
+    const prior=s.tasks.find(task=>task.id===dependency&&task.from===who);
+    if(!prior)fail(404,"Unknown requester-owned prerequisite");
+    if(["cancelled","declined"].includes(prior.state)||graph.get(prior.id)==="failed"||prior.state==="completed"&&prior.verifies&&prior.verdict!=="passed")fail(409,"Prerequisite failed");
+   }
+   const ready=dependsOn.every(id=>s.tasks.find(task=>task.id===id)?.state==="completed");
+   const auto=ready&&acceptedCount(args.to)<MAX_ACCEPTED&&(target.delegation==="auto"||(target.delegation==="idle"&&online(target,t)&&!target.busy));
+   const task={id:randomUUID(),from:who,to:args.to,text:args.text,kind,scope:args.scope??[],deliverable:args.deliverable??null,...(dependsOn.length?{dependsOn}:{}),state:auto?"accepted":"pending",at:t,...(auto?{acceptedAt:t}:{}),...extra};
+   s.tasks.push(task);emit(args.to,"task_request",task);return task;
+  }
+  function completeTask(task,args){
+   if(task.verifies&&args.verdict===undefined)fail(400,"Linked review requires a verdict");
+   if(!task.verifies&&args.verdict!==undefined)fail(400,"Verdict requires a linked review");
+   task.state="completed";task.closedAt=t;task.result=args.result;
+   if(task.verifies)task.verdict=args.verdict;
+   const handoff={...(args.artifacts===undefined?{}:{artifacts:args.artifacts}),...(args.checks===undefined?{}:{checks:args.checks}),...(args.nextSteps===undefined?{}:{nextSteps:args.nextSteps})};
+   if(Object.keys(handoff).length)task.handoff=handoff;
+   emit(task.from,"task_completed",{id:task.id,result:args.result,...(task.handoff?{handoff:task.handoff}:{}),...(task.verifies?{verifies:task.verifies,verdict:task.verdict}:{})});
+   return task;
+  }
   let result;
   switch(op){
-   case "status":return {room:s.room,placeId:s.placeId,self:who,members:Object.fromEntries(ids.map(i=>[i,{...s.members[i],online:online(s.members[i],t)}])),leases:s.leases,tasks:s.tasks.filter(x=>x.from===who||x.to===who).map(x=>({...x,readiness:beforeGraph.get(x.id)}))};
+   case "status":return {room:s.room,placeId:s.placeId,self:who,members:Object.fromEntries(ids.map(i=>[i,{...s.members[i],online:online(s.members[i],t)}])),leases:s.leases,tasks:s.tasks.filter(x=>x.from===who||x.to===who).map(x=>({...x,assignment:assignment(x),readiness:beforeGraph.get(x.id)}))};
    case "heartbeat":if(!online(self,t))self.busy=true;self.lastSeenAt=t;result={online:true,lastSeenAt:t};break;
    case "inbox":return {events:s.events.filter(e=>e.seq>a.after&&e.to===who).slice(0,100)};
    case "delivery":{
@@ -153,23 +188,73 @@ export function createRoomEngine({room,placeId,ids:memberIds},{file,now=Date.now
     if(op==="renew"){if(self.paused)fail(409,"Agent paused");lease.expiresAt=t+a.ttl*1000;result=lease}
     else{s.leases=s.leases.filter(l=>l!==lease);result={released:true}}break;
    }
-   case "request":{
-    const target=peer(a.to);
-    const kind=a.kind??"implementation";
-    if(!enabled(self)||!allows(target,kind))fail(403,"Recipient does not allow this task type");
-    if(s.tasks.length>=10000)fail(507,"Task limit reached");
-    if(s.tasks.filter(task=>task.from===who&&activeTask(task)).length>=MAX_OUTGOING)fail(409,"Too many outstanding requests");
-    if(s.tasks.filter(task=>task.to===a.to&&task.state==="pending").length>=MAX_PENDING)fail(409,"Recipient queue is full");
-    const dependsOn=a.dependsOn??[];
-    for(const dependency of dependsOn){
-     const prior=s.tasks.find(task=>task.id===dependency&&task.from===who);
-     if(!prior)fail(404,"Unknown requester-owned prerequisite");
-     if(["cancelled","declined"].includes(prior.state)||beforeGraph.get(prior.id)==="failed")fail(409,"Prerequisite failed");
+   case "request":result=createTask(a,{},beforeGraph);break;
+   case "work_plan":{
+    // All changes live on the same cloned room state. Any invalid step rolls back the entire plan.
+    const group=randomUUID(),steps=new Map(),ancestors=new Map();
+    for(const step of a.steps){
+     if(steps.has(step.key))fail(400,"Duplicate step key");
+     const keys=[...new Set([...(step.after??[]),...(step.verify?[step.verify]:[])])];
+     if(keys.length>4||keys.some(key=>!steps.has(key)))fail(400,"Plan edges must reference earlier steps");
+     const deps=new Set(keys);
+     for(const key of keys)for(const ancestor of ancestors.get(key))deps.add(ancestor);
+     if(step.kind==="implementation"&&!step.scope?.length)fail(400,"Implementation plan steps require explicit paths");
+     // Parallel implementations must not overlap; sequential dependencies can share paths.
+     for(const [key,prior] of steps){
+      if(step.kind==="implementation"&&prior.kind==="implementation"&&!deps.has(key)&&prior.scope.some(p=>(step.scope??[]).some(q=>overlaps(p,q))))fail(409,"Parallel implementation scopes overlap");
+     }
+     let verifies;
+     if(step.verify){
+      const prior=steps.get(step.verify);
+      if(step.kind!=="review"||prior.kind!=="implementation"||prior.to===step.to)fail(400,"Linked review requires a different implementation agent");
+      verifies=prior.id;
+     }
+     const task=createTask({...step,dependsOn:keys.map(key=>steps.get(key).id)},{group,step:step.key,...(verifies?{verifies}:{})});
+     steps.set(step.key,task);ancestors.set(step.key,deps);
     }
-    const ready=dependsOn.every(id=>s.tasks.find(task=>task.id===id)?.state==="completed");
-    const auto=ready&&acceptedCount(a.to)<MAX_ACCEPTED&&(target.delegation==="auto"||(target.delegation==="idle"&&online(target,t)&&!target.busy));
-    const task={id:randomUUID(),from:who,to:a.to,text:a.text,kind,scope:a.scope??[],deliverable:a.deliverable??null,...(dependsOn.length?{dependsOn}:{}),state:auto?"accepted":"pending",at:t,...(auto?{acceptedAt:t}:{})};
-    s.tasks.push(task);emit(a.to,"task_request",task);result=task;break;
+    result={group,tasks:[...steps.values()]};break;
+   }
+   case "handoff":{
+    const task=taskBy(a.task);ensureAssigned(task);
+    if(running(task))fail(409,"Stop managed execution before handing off");
+    if((task.handoffs??0)>=4)fail(409,"Handoff limit reached");
+    if(s.tasks.filter(x=>x.to===who&&x.state==="pending").length>=MAX_PENDING)fail(409,"Recipient queue is full");
+    task.handoffs=(task.handoffs??0)+1;task.state="pending";task.assignment=assignment(task)+1;delete task.acceptedAt;
+    emit(task.from,"task_decision",{id:task.id,state:"pending",reason:a.reason,handoff:true});result=task;break;
+   }
+   case "reassign":{
+    const task=taskBy(a.task);
+    if(task.from!==who||task.state!=="pending"||running(task)||assignment(task)!==a.expectedAssignment)fail(409,"Only requester operator may reassign a current pending task");
+    const target=peer(a.to);
+    if(a.to===task.to||!allows(target,typeOf(task)))fail(403,"New recipient unavailable or disallows task type");
+    if((task.reassignments??0)>=4)fail(409,"Reassignment limit reached");
+    if(s.tasks.filter(x=>x.to===a.to&&x.state==="pending").length>=MAX_PENDING)fail(409,"Recipient queue is full");
+    if(task.verifies&&s.tasks.find(x=>x.id===task.verifies)?.to===a.to||s.tasks.some(x=>x.verifies===task.id&&x.to===a.to))fail(409,"Review must remain independent");
+    const old=task.to;
+    task.to=a.to;task.assignment=assignment(task)+1;task.reassignments=(task.reassignments??0)+1;
+    delete task.progress;delete task.progressCount;delete task.execution;delete task.runCount;delete task.acceptedAt;
+    emit(old,"task_decision",{id:task.id,state:"reassigned"});
+    emit(a.to,"task_request",task);emit(who,"task_decision",{id:task.id,state:"pending",reassigned:true});result=task;break;
+   }
+   case "run_begin":{
+    const task=taskBy(a.task);ensureAssigned(task);
+    if(!self.managedExecution||assignment(task)!==a.expectedAssignment)fail(403,"Managed execution disabled or assignment changed");
+    if(s.tasks.some(x=>x.to===who&&running(x)))fail(409,"A managed run already exists; confirm its stop before retrying");
+    if((task.runCount??0)>=4)fail(409,"Managed run limit reached");
+    task.runCount=(task.runCount??0)+1;task.execution={id:a.run,state:"running",at:t};
+    self.busy=true;self.lastSeenAt=t;
+    emit(task.from,"task_progress",{id:task.id,update:"Recipient human started a managed read-only session",at:t});
+    result={task:task.id,run:a.run,assignment:assignment(task)};break;
+   }
+   case "run_end":{
+    const task=taskBy(a.task);
+    if(task.to!==who||!running(task)||task.execution.id!==a.run)fail(409,"No matching managed run");
+    if(a.result!==undefined){
+     if(a.outcome!=="finished"||!self.managedExecution)fail(403,"Only an authorized finished run can publish a result");
+     ensureAssigned(task);completeTask(task,a);
+    }else if(a.verdict!==undefined)fail(400,"Verdict requires a result");
+    task.execution={...task.execution,state:a.outcome,endedAt:t};
+    emit(task.from,"task_progress",{id:task.id,update:"Managed session "+a.outcome,at:t});result=task;break;
    }
    case "decide":{
     const task=taskBy(a.task);
@@ -185,6 +270,7 @@ export function createRoomEngine({room,placeId,ids:memberIds},{file,now=Date.now
     const task=taskBy(a.task);
     if(task.to!==who||task.state!=="accepted")fail(409,"Only assigned agent may update an accepted task");
     if(!allows(self,typeOf(task))||!enabled(s.members[task.from]))fail(403,"Task no longer authorized");
+    if(running(task))fail(409,"Managed execution owns this task");
     if((task.progressCount??0)>=MAX_PROGRESS)fail(409,"Task progress update limit reached");
     task.progressCount=(task.progressCount??0)+1;task.progress={text:a.update,at:t};
     emit(task.from,"task_progress",{id:task.id,update:a.update,at:t});result=task;break;
@@ -195,13 +281,9 @@ export function createRoomEngine({room,placeId,ids:memberIds},{file,now=Date.now
     closeTask(task,"cancelled",a.reason);result=task;break;
    }
    case "complete":{
-    const task=taskBy(a.task);
-    if(task.to!==who||task.state!=="accepted")fail(409,"Only assigned agent may complete an accepted task");
-    if(!allows(self,typeOf(task))||!enabled(s.members[task.from]))fail(403,"Task no longer authorized");
-    task.state="completed";task.closedAt=t;task.result=a.result;
-    const handoff={...(a.artifacts===undefined?{}:{artifacts:a.artifacts}),...(a.checks===undefined?{}:{checks:a.checks}),...(a.nextSteps===undefined?{}:{nextSteps:a.nextSteps})};
-    if(Object.keys(handoff).length)task.handoff=handoff;
-    emit(task.from,"task_completed",{id:task.id,result:a.result,...(task.handoff?{handoff:task.handoff}:{})});result=task;break;
+    const task=taskBy(a.task);ensureAssigned(task);
+    if(running(task))fail(409,"Managed execution owns this task");
+    result=completeTask(task,a);break;
    }
   }
   if(graphChanges)notifyDependencyChanges(s.tasks,beforeGraph,emit);

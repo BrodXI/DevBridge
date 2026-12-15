@@ -6,7 +6,7 @@ export function dependencyStates(tasks){
   let readiness="ready";
   for(const id of task.dependsOn??[]){
    const prior=seen.get(id);
-   if(!prior||prior.task.from!==task.from||["cancelled","declined"].includes(prior.task.state)||prior.readiness==="failed"){readiness="failed";break}
+   if(!prior||prior.task.from!==task.from||["cancelled","declined"].includes(prior.task.state)||prior.task.state==="completed"&&prior.task.verifies&&prior.task.verdict!=="passed"||prior.readiness==="failed"){readiness="failed";break}
    if(prior.task.state!=="completed")readiness="waiting";
   }
   seen.set(task.id,{task,readiness});result.set(task.id,readiness);
