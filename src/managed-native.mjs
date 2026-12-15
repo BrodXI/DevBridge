@@ -22,18 +22,20 @@ export function claudeArgs(){
 }
 function clean(text){return text.replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g,"")}
 function trackChild(child,signal){
- let exited=false,stopTimer;
+ let exited=false,stopTimer,stopResolve;
+ const stopped=new Promise(resolve=>{stopResolve=resolve});
  const done=new Promise(resolve=>{
   child.once("error",error=>{exited=true;resolve({error})});
   child.once("close",(code,signal)=>{exited=true;resolve({code,signal})});
  });
  const stop=()=>{
   if(exited)return;
+  stopResolve();
   try{child.kill()}catch{}
   stopTimer??=setTimeout(()=>{if(!exited)try{child.kill("SIGKILL")}catch{}},2000);
  };
  if(signal.aborted)stop();else signal.addEventListener("abort",stop,{once:true});
- return {done,stop,async wait(){
+ return {done,stopped,stop,async wait(){
   let timeout;
   try{return await Promise.race([done,new Promise((_,reject)=>{timeout=setTimeout(()=>reject(Object.assign(Error("Owned process exit not confirmed"),{uncertain:true})),10000)})])}
   finally{clearTimeout(timeout);clearTimeout(stopTimer);signal.removeEventListener("abort",stop)}
@@ -44,6 +46,10 @@ export async function launchNative({provider,executable,cwd,prompt,client,room,m
  const file=nativeExecutable(executable,provider);
  if(!["claude","codex"].includes(provider))throw Error("Unsupported AI client");
  const child=spawn(file,provider==="claude"?claudeArgs():["app-server"],{cwd,env:nativeEnv(),stdio:["pipe","pipe","pipe"],windowsHide:true,shell:false});
+ return runNativeChild({provider,child,cwd,prompt,client,room,member,signal});
+}
+// The runner owns an already-started child; separated to exercise actual stdio in CI.
+export async function runNativeChild({provider,child,cwd,prompt,client,room,member,signal}){
  child.stderr.resume();
  const track=trackChild(child,signal);
  let text="",overflow=false;
@@ -55,7 +61,7 @@ export async function launchNative({provider,executable,cwd,prompt,client,room,m
   if(provider==="claude"){
    child.stdout.setEncoding("utf8");child.stdout.on("data",append);
    child.stdin.on("error",()=>track.stop());child.stdin.end(prompt);
-   const outcome=await track.done;
+   const outcome=await Promise.race([track.done,track.stopped.then(()=>track.wait())]);
    signal.throwIfAborted();
    if(outcome.error||outcome.code!==0||overflow)throw Error("Claude managed session failed");
    const reply=JSON.parse(text);

@@ -233,6 +233,7 @@ export function createRoomEngine({room,placeId,ids:memberIds},{file,now=Date.now
     if(task.verifies&&s.tasks.find(x=>x.id===task.verifies)?.to===a.to||s.tasks.some(x=>x.verifies===task.id&&x.to===a.to))fail(409,"Review must remain independent");
     const old=task.to;
     task.to=a.to;task.assignment=assignment(task)+1;task.reassignments=(task.reassignments??0)+1;
+    if(task.execution?.id&&!task.runHistory?.includes(task.execution.id))task.runHistory=[...(task.runHistory??[]),task.execution.id];
     delete task.progress;delete task.progressCount;delete task.execution;delete task.runCount;delete task.acceptedAt;
     emit(old,"task_decision",{id:task.id,state:"reassigned"});
     emit(a.to,"task_request",task);emit(who,"task_decision",{id:task.id,state:"pending",reassigned:true});result=task;break;
@@ -242,6 +243,8 @@ export function createRoomEngine({room,placeId,ids:memberIds},{file,now=Date.now
     if(!self.managedExecution||assignment(task)!==a.expectedAssignment)fail(403,"Managed execution disabled or assignment changed");
     if(s.tasks.some(x=>x.to===who&&running(x)))fail(409,"A managed run already exists; confirm its stop before retrying");
     if((task.runCount??0)>=4)fail(409,"Managed run limit reached");
+    if(s.tasks.some(x=>x.execution?.id===a.run||x.runHistory?.includes(a.run)))fail(409,"Run ID already used");
+    task.runHistory=[...(task.runHistory??[]),a.run];
     task.runCount=(task.runCount??0)+1;task.execution={id:a.run,state:"running",at:t};
     self.busy=true;self.lastSeenAt=t;
     emit(task.from,"task_progress",{id:task.id,update:"Recipient human started a managed read-only session",at:t});
