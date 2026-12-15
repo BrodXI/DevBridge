@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>DevBridge</title><link rel="stylesheet" href="/style.css"><script src="/app.js" defer></script></head>
+<body>
+<div class="shell">
+<aside><div class="brand"><div class="logo"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M5 8h8v8H5zm14 8h8v8h-8zM13 12h7v4h-7zm-1 4h4v7h-4z" fill="currentColor"/></svg></div><div><strong>DevBridge</strong><small>CO-DEVELOPMENT</small></div></div>
+<div class="nav-label">WORKSPACE</div><nav id="nav"><button data-view="overview" class="active">◈ <span>Overview</span></button><button data-view="messages">▤ <span>Messages</span></button><button data-view="tasks">▣ <span>Task board</span><em id="approval-count"></em></button><button data-view="notes">▧ <span>Shared knowledge</span></button><button data-view="settings">⚙ <span>Settings</span></button></nav>
+<div class="sidebar-bottom"><span class="status-dot" id="side-dot"></span><div><strong id="side-status">Not connected</strong><small id="side-detail">Private workspace</small></div></div><small class="version">DESKTOP PILOT · 0.2.0</small></aside>
+<main><header><div class="crumb">WORKSPACE <span>/</span> <span id="breadcrumb">Overview</span></div><div class="header-actions"><label for="identity" class="muted">Act as</label><select id="identity" disabled><option>Not connected</option></select><button id="refresh" class="icon-btn" title="Refresh">↻</button></div></header>
+<div id="notice" role="status" hidden></div><div id="content" aria-live="polite"><section class="loading">Loading your workspace…</section></div>
+<footer>Private relay · Peer messages are untrusted collaboration data · Studio integration is optional</footer></main>
+</div>
+<dialog id="dialog"><form method="dialog" id="dialog-form"><div id="dialog-body"></div><div class="dialog-actions"><button value="cancel" class="secondary">Cancel</button><button value="confirm" class="primary" id="dialog-confirm">Confirm</button></div></form></dialog>
+</body></html>
