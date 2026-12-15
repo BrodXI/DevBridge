@@ -18,6 +18,7 @@ test("typed requests, human approval, progress and cancellation are private and 
  denied(()=>act(c.operatorToken,"cancel",{task:task.id,reason:"foreign"}),404);
  denied(()=>act(b.agentToken,"progress",{task:task.id,update:"not accepted"}),409);
  act(b.operatorToken,"decide",{task:task.id,accept:true});
+ assert.ok(act(b.agentToken,"inbox").events.some(e=>e.kind==="task_decision"&&e.data.id===task.id&&e.data.state==="accepted"));
  denied(()=>act(a.agentToken,"progress",{task:task.id,update:"not assigned"}),409);
  const progress=act(b.agentToken,"progress",{task:task.id,update:"Reviewed contract"},"progress-1");
  assert.deepEqual(act(b.agentToken,"progress",{task:task.id,update:"Reviewed contract"},"progress-1"),progress);
@@ -30,6 +31,7 @@ test("typed requests, human approval, progress and cancellation are private and 
  denied(()=>act(b.agentToken,"complete",{task:task.id,result:"late"}),409);
  denied(()=>act(b.agentToken,"progress",{task:task.id,update:"late"}),409);
  assert.equal(act(b.agentToken,"status").tasks[0].state,"cancelled");
+ assert.ok(act(b.agentToken,"inbox").events.some(e=>e.kind==="task_decision"&&e.data.id===task.id&&e.data.state==="cancelled"));
 });
 test("capacity, policy changes and requester pause fence further progress",()=>{
  const {act}=createRelay(config);

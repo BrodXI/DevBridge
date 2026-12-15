@@ -73,7 +73,9 @@ export function createRoomEngine({room,placeId,ids:memberIds},{file,now=Date.now
   const closeTask=(task,next,reason)=>{
    task.state=next;task.closedAt=t;task.reason=reason;
    const to=task.to===who?task.from:task.to;
-   emit(to,"task_decision",{id:task.id,state:next,reason});
+   const data={id:task.id,state:next,reason};
+   emit(to,"task_decision",data);
+   if(actor.operator)emit(who,"task_decision",data);
   };
   let result;
   switch(op){
@@ -134,7 +136,7 @@ export function createRoomEngine({room,placeId,ids:memberIds},{file,now=Date.now
     if(task.to!==who||task.state!=="pending")fail(409,"Only recipient may decide a pending request");
     if(a.accept&&(!allows(self,typeOf(task))||!enabled(s.members[task.from])))fail(403,"Delegation disabled");
     if(a.accept&&acceptedCount(who)>=MAX_ACCEPTED)fail(409,"Recipient is at the delegated task limit");
-    if(a.accept){task.state="accepted";task.acceptedAt=t;emit(task.from,"task_decision",{id:task.id,state:task.state})}
+    if(a.accept){task.state="accepted";task.acceptedAt=t;const data={id:task.id,state:task.state};emit(task.from,"task_decision",data);emit(who,"task_decision",data)}
     else closeTask(task,"declined","Recipient declined");
     result=task;break;
    }

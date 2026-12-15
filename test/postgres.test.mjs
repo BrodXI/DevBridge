@@ -245,3 +245,25 @@ test("live streams use shared durable cursors and reject revoked credentials acr
   try{await p1.query("DELETE FROM devbridge_rooms_v1 WHERE room_id=ANY($1::text[])",[[a.room,b.room]])}finally{await Promise.all([p1.end(),p2.end()])}
  }
 });
+
+test("co-development limits and cancellation are serialized across database replicas",{skip:!connectionString,timeout:15000},async()=>{
+ const a=room(),[c,x]=a.members,p1=new pg.Pool({connectionString}),p2=new pg.Pool({connectionString});
+ try{
+  const r1=await createPostgresRelay(a,{pool:p1}),r2=await createPostgresRelay(a,{pool:p2});
+  await r1.act(x.operatorToken,"settings",{delegation:"auto",taskKinds:["review"]});
+  const tasks=await Promise.all([r1,r2,r1].map((r,i)=>r.act(c.agentToken,"request",{to:x.id,text:"Review "+i,kind:"review"})));
+  assert.equal(tasks.filter(t=>t.state==="accepted").length,2);
+  assert.equal(tasks.filter(t=>t.state==="pending").length,1);
+  const task=tasks.find(t=>t.state==="accepted");
+  await r1.act(x.agentToken,"progress",{task:task.id,update:"Reviewing"},"progress-once");
+  await r2.act(x.agentToken,"progress",{task:task.id,update:"Reviewing"},"progress-once");
+  assert.equal((await r2.act(c.agentToken,"inbox")).events.filter(e=>e.kind==="task_progress").length,1);
+  await r2.act(c.operatorToken,"cancel",{task:task.id,reason:"Human changed scope"});
+  await assert.rejects(r1.act(x.agentToken,"complete",{task:task.id,result:"late"}),e=>e.status===409);
+  const pending=tasks.find(t=>t.state==="pending");
+  await r2.act(x.operatorToken,"decide",{task:pending.id,accept:true});
+  assert.ok((await r1.act(x.agentToken,"inbox")).events.some(e=>e.kind==="task_decision"&&e.data.id===pending.id&&e.data.state==="accepted"));
+  await r1.act(x.operatorToken,"settings",{taskKinds:[]});
+  assert.equal((await r2.act(c.agentToken,"status")).tasks.filter(t=>t.state==="accepted").length,0);
+ }finally{try{await p1.query("DELETE FROM devbridge_rooms_v1 WHERE room_id=$1",[a.room])}finally{await Promise.all([p1.end(),p2.end()])}}
+});
