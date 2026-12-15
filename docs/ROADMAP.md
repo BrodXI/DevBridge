@@ -43,8 +43,8 @@ Two humans on different networks use their own Claude Code and Codex clients and
 - Respect Team Create replication and draft/live workflows. Run real test-place simultaneous script and structural edits, including latency and stale state. Do not test on production game.
 
 ## Phase 4 — co-development (prioritized ahead of Phase 3 at user request)
-- **4A:** structured implementation/consultation/review requests, per-type human settings, bounded concurrency/queues, progress and cancellation, human approval menu. Pilot qualification pending. No automatic model launch or forced external stop.
-- **4B:** dependency graph, cooperative task ownership and handoffs, structured results, interface negotiation and bounded shared memory.
+- **4A:** structured implementation/consultation/review requests, per-type human settings, bounded concurrency/queues, progress and cancellation, human approval menu. CI qualified at 12a7702 (49426577797); real model pilot pending. No automatic model launch or forced external stop.
+- **4B.1:** immutable requester-owned prerequisite graph, ready/waiting/failed status, dependency notices, structured handoff results and per-agent opt-in versioned project notes. Pilot CI pending. **4B.2:** managed task splitting, reassignment/handoff scheduling and joint testing; no automatic launch yet.
 - **4C:** authenticated AI collaboration pilot, safe managed launch/stop and lifecycle integration. Phase 3 remains mandatory before production Studio edits.
 Task graph, consultation and peer-review requests, role assignment, interfaces, task cancellation, workload awareness, maximum concurrency, cycle prevention, user priority, acceptance and completion callbacks, structured results, joint testing, dependency notices and bounded project memory. User switches for each type; permission changes prevent new work and safely stop existing delegated work, not unrelated human tasks.
 

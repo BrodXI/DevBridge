@@ -2,6 +2,7 @@ import {randomUUID,createHash,timingSafeEqual} from "node:crypto";
 import {existsSync,mkdirSync,readFileSync,writeFileSync,renameSync} from "node:fs";
 import {dirname} from "node:path";
 import {schemas,configSchema,id,taskKinds} from "./protocol.mjs";
+import {dependencyStates,notifyDependencyChanges} from "./task-graph.mjs";
 export class BridgeError extends Error{constructor(status,message){super(message);this.status=status}}
 const fail=(status,message)=>{throw new BridgeError(status,message)};
 const hash=s=>createHash("sha256").update(s).digest();
@@ -9,22 +10,26 @@ const same=(a,b)=>timingSafeEqual(hash(a),hash(b));
 const overlaps=(a,b)=>a.slice(0,Math.min(a.length,b.length)).every((p,i)=>p===b[i]);
 const RECEIPT_TTL=24*60*60*1000, MAX_RECEIPTS=2048, PRESENCE_TTL=45000;
 const EVENT_RETENTION=24*60*60*1000;
-const MAX_ACCEPTED=2,MAX_PENDING=16,MAX_OUTGOING=8,MAX_PROGRESS=20;
-export const memberDefaults=()=>({coordination:true,delegation:"disabled",paused:false,busy:true,plan:null,lastSeenAt:null,liveDelivery:true,acknowledgedThrough:0,taskKinds:[...taskKinds]});
+const MAX_ACCEPTED=2,MAX_PENDING=16,MAX_OUTGOING=8,MAX_PROGRESS=20,MAX_NOTES=64,MAX_OWN_NOTES=16;
+export const memberDefaults=()=>({coordination:true,delegation:"disabled",paused:false,busy:true,plan:null,lastSeenAt:null,liveDelivery:true,acknowledgedThrough:0,taskKinds:[...taskKinds],memoryEnabled:false});
 const online=(member,t)=>Number.isFinite(member.lastSeenAt)&&t>=member.lastSeenAt&&t-member.lastSeenAt<PRESENCE_TTL;
 // The database adapter authenticates under its room transaction before calling actAs.
 export function createRoomEngine({room,placeId,ids:memberIds},{file,now=Date.now,initialState,onCommit}={}){
  if(file&&initialState!==undefined)throw Error("Choose file or supplied state, not both");
  const config={room,placeId},ids=[...memberIds].sort();
  if(ids.length<2||ids.length>32||new Set(ids).size!==ids.length||!ids.every(i=>id.safeParse(i).success))throw Error("Invalid room membership");
- let state={version:1,room:config.room,placeId:config.placeId,ids,seq:0,members:Object.fromEntries(ids.map(i=>[i,memberDefaults()])),events:[],leases:[],tasks:[],receipts:[]};
+ let state={version:1,room:config.room,placeId:config.placeId,ids,seq:0,members:Object.fromEntries(ids.map(i=>[i,memberDefaults()])),events:[],leases:[],tasks:[],receipts:[],notes:[]};
  if(initialState!==undefined||(file&&existsSync(file))){
   const saved=initialState!==undefined?structuredClone(initialState):JSON.parse(readFileSync(file,"utf8"));
   if(!saved||saved.version!==1||saved.room!==config.room||saved.placeId!==config.placeId||JSON.stringify(saved.ids)!==JSON.stringify(ids))throw Error("State belongs to another project or membership");
   if(!saved.members||Object.keys(saved.members).sort().join(",")!==ids.join(",")||!ids.every(i=>saved.members[i]&&typeof saved.members[i]==="object")||!Number.isSafeInteger(saved.seq)||saved.seq<0||!["events","leases","tasks"].every(k=>Array.isArray(saved[k]))||(saved.receipts!==undefined&&!Array.isArray(saved.receipts)))throw Error("Invalid persisted room state");
   state=saved;
   state.receipts??=[];
+  state.notes??=[];
+  if(!Array.isArray(state.notes)||state.notes.length>MAX_NOTES||new Set(state.notes.map(n=>n.id)).size!==state.notes.length||state.notes.some(n=>!n||!id.safeParse(n.id).success||!ids.includes(n.author)||!Number.isSafeInteger(n.version)||n.version<1||!["interface","decision","finding"].includes(n.kind)||typeof n.title!=="string"||n.title.length>120||typeof n.text!=="string"||n.text.length>2000))throw Error("Invalid persisted notes");
   for(const member of Object.values(state.members)){
+   member.memoryEnabled??=false;
+   if(typeof member.memoryEnabled!=="boolean")throw Error("Invalid memory policy");
    member.taskKinds??=[...taskKinds];
    if(!Array.isArray(member.taskKinds)||new Set(member.taskKinds).size!==member.taskKinds.length||member.taskKinds.some(k=>!taskKinds.includes(k)))throw Error("Invalid task kind policy");
    member.lastSeenAt??=null;member.liveDelivery??=true;member.acknowledgedThrough??=0;
@@ -46,9 +51,11 @@ export function createRoomEngine({room,placeId,ids:memberIds},{file,now=Date.now
   const a=parsed.data,s=structuredClone(state),t=now(),self=s.members[who];
   s.leases=s.leases.filter(l=>l.expiresAt>t);
   if(["settings","decide"].includes(op)&&!actor.operator)fail(403,"Human operator credential required");
-  if(actor.operator&&!["settings","decide","cancel","status","inbox"].includes(op))fail(403,"Use agent credential");
+  if(actor.operator&&!["settings","decide","cancel","status","inbox","memory_list","memory_remove"].includes(op))fail(403,"Use agent credential");
   if(requestId!==undefined&&(typeof requestId!=="string"||!/^[a-zA-Z0-9_-]{1,64}$/.test(requestId)))fail(400,"Invalid request ID");
-  const mutation=!["status","inbox","heartbeat","delivery","ack"].includes(op);
+  const mutation=!["status","inbox","heartbeat","delivery","ack","memory_list"].includes(op);
+  // Check opt-in before replay, so revoked memory access cannot retrieve an old write receipt.
+  if((op==="memory_put"||op==="memory_list"&&!actor.operator||op==="memory_remove"&&!actor.operator)&&(!self.memoryEnabled||!self.coordination||self.paused))fail(403,"Shared memory disabled or paused");
   const tracked=mutation&&requestId!==undefined;
   const fingerprint=tracked?hash(JSON.stringify([op,a])).toString("hex"):null;
   s.receipts=s.receipts.filter(r=>r.at+RECEIPT_TTL>t);
@@ -66,6 +73,8 @@ export function createRoomEngine({room,placeId,ids:memberIds},{file,now=Date.now
   };
   const taskBy=id=>{const task=s.tasks.find(x=>x.id===id);if(!task||![task.from,task.to].includes(who))fail(404,"Unknown task");return task};
   const enabled=m=>m.coordination&&!m.paused&&!m.revoked;
+  const graphChanges=["settings","decide","cancel","complete"].includes(op);
+  const beforeGraph=graphChanges||op==="request"||op==="status"?dependencyStates(s.tasks):null;
   const activeTask=task=>["pending","accepted"].includes(task.state);
   const typeOf=task=>task.kind??"implementation";
   const allows=(m,kind)=>enabled(m)&&m.delegation!=="disabled"&&m.taskKinds.includes(kind);
@@ -79,7 +88,7 @@ export function createRoomEngine({room,placeId,ids:memberIds},{file,now=Date.now
   };
   let result;
   switch(op){
-   case "status":return {room:s.room,placeId:s.placeId,self:who,members:Object.fromEntries(ids.map(i=>[i,{...s.members[i],online:online(s.members[i],t)}])),leases:s.leases,tasks:s.tasks.filter(x=>x.from===who||x.to===who)};
+   case "status":return {room:s.room,placeId:s.placeId,self:who,members:Object.fromEntries(ids.map(i=>[i,{...s.members[i],online:online(s.members[i],t)}])),leases:s.leases,tasks:s.tasks.filter(x=>x.from===who||x.to===who).map(x=>({...x,readiness:beforeGraph.get(x.id)}))};
    case "heartbeat":if(!online(self,t))self.busy=true;self.lastSeenAt=t;result={online:true,lastSeenAt:t};break;
    case "inbox":return {events:s.events.filter(e=>e.seq>a.after&&e.to===who).slice(0,100)};
    case "delivery":{
@@ -99,6 +108,30 @@ export function createRoomEngine({room,placeId,ids:memberIds},{file,now=Date.now
     for(const task of s.tasks.filter(x=>x.to===who&&activeTask(x)&&!allows(self,typeOf(x))))closeTask(task,"declined","Recipient settings");
     if(!enabled(self))for(const task of s.tasks.filter(x=>x.from===who&&activeTask(x)))closeTask(task,"cancelled","Requester paused or disabled coordination");
     result=self;break;
+   case "memory_list":{
+    // Human operators may always inspect their own notes to remove them after opting out.
+    const sharing=enabled(self)&&self.memoryEnabled;
+    return {enabled:sharing,notes:s.notes.filter(note=>actor.operator&&note.author===who||sharing&&enabled(s.members[note.author])&&s.members[note.author].memoryEnabled)};
+   }
+   case "memory_put":{
+    if(a.note===undefined){
+     if(s.notes.length>=MAX_NOTES||s.notes.filter(n=>n.author===who).length>=MAX_OWN_NOTES)fail(409,"Shared note capacity reached");
+     const note={id:randomUUID(),author:who,version:1,title:a.title,text:a.text,kind:a.kind,at:t};
+     s.notes.push(note);result=note;
+    }else{
+     const note=s.notes.find(n=>n.id===a.note&&n.author===who);
+     if(!note)fail(404,"Unknown owned note");
+     if(note.version!==a.expectedVersion)fail(409,"Note version changed; read it again");
+     Object.assign(note,{title:a.title,text:a.text,kind:a.kind,at:t,version:note.version+1});result=note;
+    }
+    break;
+   }
+   case "memory_remove":{
+    const note=s.notes.find(n=>n.id===a.note&&n.author===who);
+    if(!note)fail(404,"Unknown owned note");
+    if(note.version!==a.expectedVersion)fail(409,"Note version changed; read it again");
+    s.notes=s.notes.filter(n=>n!==note);result={removed:true,id:note.id};break;
+   }
    case "busy":self.busy=a.busy;self.lastSeenAt=t;result=self;break;
    case "send":
     if(!enabled(self)||!enabled(peer(a.to)))fail(409,"Coordination disabled or paused");
@@ -127,14 +160,22 @@ export function createRoomEngine({room,placeId,ids:memberIds},{file,now=Date.now
     if(s.tasks.length>=10000)fail(507,"Task limit reached");
     if(s.tasks.filter(task=>task.from===who&&activeTask(task)).length>=MAX_OUTGOING)fail(409,"Too many outstanding requests");
     if(s.tasks.filter(task=>task.to===a.to&&task.state==="pending").length>=MAX_PENDING)fail(409,"Recipient queue is full");
-    const auto=acceptedCount(a.to)<MAX_ACCEPTED&&(target.delegation==="auto"||(target.delegation==="idle"&&online(target,t)&&!target.busy));
-    const task={id:randomUUID(),from:who,to:a.to,text:a.text,kind,scope:a.scope??[],deliverable:a.deliverable??null,state:auto?"accepted":"pending",at:t,...(auto?{acceptedAt:t}:{})};
+    const dependsOn=a.dependsOn??[];
+    for(const dependency of dependsOn){
+     const prior=s.tasks.find(task=>task.id===dependency&&task.from===who);
+     if(!prior)fail(404,"Unknown requester-owned prerequisite");
+     if(["cancelled","declined"].includes(prior.state)||beforeGraph.get(prior.id)==="failed")fail(409,"Prerequisite failed");
+    }
+    const ready=dependsOn.every(id=>s.tasks.find(task=>task.id===id)?.state==="completed");
+    const auto=ready&&acceptedCount(a.to)<MAX_ACCEPTED&&(target.delegation==="auto"||(target.delegation==="idle"&&online(target,t)&&!target.busy));
+    const task={id:randomUUID(),from:who,to:a.to,text:a.text,kind,scope:a.scope??[],deliverable:a.deliverable??null,...(dependsOn.length?{dependsOn}:{}),state:auto?"accepted":"pending",at:t,...(auto?{acceptedAt:t}:{})};
     s.tasks.push(task);emit(a.to,"task_request",task);result=task;break;
    }
    case "decide":{
     const task=taskBy(a.task);
     if(task.to!==who||task.state!=="pending")fail(409,"Only recipient may decide a pending request");
     if(a.accept&&(!allows(self,typeOf(task))||!enabled(s.members[task.from])))fail(403,"Delegation disabled");
+    if(a.accept&&beforeGraph.get(task.id)!=="ready")fail(409,"Prerequisites are not complete");
     if(a.accept&&acceptedCount(who)>=MAX_ACCEPTED)fail(409,"Recipient is at the delegated task limit");
     if(a.accept){task.state="accepted";task.acceptedAt=t;const data={id:task.id,state:task.state};emit(task.from,"task_decision",data);emit(who,"task_decision",data)}
     else closeTask(task,"declined","Recipient declined");
@@ -157,9 +198,13 @@ export function createRoomEngine({room,placeId,ids:memberIds},{file,now=Date.now
     const task=taskBy(a.task);
     if(task.to!==who||task.state!=="accepted")fail(409,"Only assigned agent may complete an accepted task");
     if(!allows(self,typeOf(task))||!enabled(s.members[task.from]))fail(403,"Task no longer authorized");
-    task.state="completed";task.closedAt=t;task.result=a.result;emit(task.from,"task_completed",{id:task.id,result:a.result});result=task;break;
+    task.state="completed";task.closedAt=t;task.result=a.result;
+    const handoff={...(a.artifacts===undefined?{}:{artifacts:a.artifacts}),...(a.checks===undefined?{}:{checks:a.checks}),...(a.nextSteps===undefined?{}:{nextSteps:a.nextSteps})};
+    if(Object.keys(handoff).length)task.handoff=handoff;
+    emit(task.from,"task_completed",{id:task.id,result:a.result,...(task.handoff?{handoff:task.handoff}:{})});result=task;break;
    }
   }
+  if(graphChanges)notifyDependencyChanges(s.tasks,beforeGraph,emit);
   // Serialized check and commit within one process; persist before acknowledging.
   if(tracked)s.receipts.push({who,operator:actor.operator,id:requestId,fingerprint,at:t,result:structuredClone(result)});
   persist(s);onCommit?.(structuredClone(s));state=s;return structuredClone(result);

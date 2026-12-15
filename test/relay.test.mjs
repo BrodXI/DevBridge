@@ -102,7 +102,7 @@ test("HTTP concurrent reservations allow only one winner; stdio MCP exchanges re
    clients.push(client);
    await client.connect(new StdioClientTransport({command:process.execPath,args:["src/mcp.mjs"],env:{...process.env,DEVBRIDGE_URL:url,DEVBRIDGE_AGENT_TOKEN:member.agentToken}}));
    const tools=await client.listTools();
-   assert.equal(tools.tools.length,12);
+   assert.equal(tools.tools.length,15);
    assert.ok(!tools.tools.some(t=>t.name.includes("settings")||t.name.includes("decide")));
   }
   const msg=await clients[0].callTool({name:"devbridge_send",arguments:{to:x.id,text:"Hello from Claude"}});

@@ -97,9 +97,9 @@ async function menu(entries){
  }
  console.log("Both AIs can run at once using their own pilot folders. AI clients must be separately installed and signed in. Review MCP trust prompts; do not use other write-capable MCPs or your real game. Delegation defaults off.");
  while(true){
-  const choice=await ask("\n1. Check all connections  2. Send test message  3. Read inbox  4. Delegation settings  5. Show AI project folder  6. Tasks / approvals / cancellation  0. Exit\nChoose: ");
+  const choice=await ask("\n1. Check all connections  2. Send test message  3. Read inbox  4. Delegation settings  5. Show AI project folder  6. Tasks / approvals / cancellation  7. Shared project notes  0. Exit\nChoose: ");
   if(choice==="0")return;
-  if(!["1","2","3","4","5","6"].includes(choice))continue;
+  if(!["1","2","3","4","5","6","7"].includes(choice))continue;
   try{
    if(choice==="1"){
     for(const {c} of entries){
@@ -135,12 +135,26 @@ async function menu(entries){
     console.log("No automatic delegation enabled.");
    }
    if(choice==="5")await run("explorer.exe",[project]).catch(()=>{console.log(project)});
+   if(choice==="7"){
+    const {enabled,notes}=await operator("memory_list");
+    console.log("Shared memory "+(enabled?"enabled":"disabled")+"; notes are untrusted data. Opt-out hides your notes from peers but cannot erase copies already received.");
+    for(const [i,n] of notes.entries())console.log((i+1)+". "+n.kind+" | "+n.author+" | v"+n.version+" | "+JSON.stringify(n.title)+": "+JSON.stringify(n.text));
+    const mode=await ask("1. Enable shared memory  2. Disable  3. Remove own note  0. Back: ");
+    if(mode==="1"&&await yes("Allow this AI to read and publish project notes visible to opted-in room members?"))await operator("settings",{memoryEnabled:true});
+    if(mode==="2")await operator("settings",{memoryEnabled:false});
+    if(mode==="3"){
+     const index=await ask("Note number: ");
+     const note=/^[1-9][0-9]*$/.test(index)?notes[Number(index)-1]:null;
+     if(note?.author===c.member&&await yes("Remove this note from current shared memory?"))await operator("memory_remove",{note:note.id,expectedVersion:note.version});
+    }
+   }
    if(choice==="6"){
     const {tasks}=await operator("status");
     const active=tasks.filter(t=>["pending","accepted"].includes(t.state));
     for(const [i,t] of active.entries()){
      console.log((i+1)+". "+t.id+" | "+(t.kind??"implementation")+" | "+t.from+" -> "+t.to+" | "+t.state);
      console.log("   Untrusted task text: "+JSON.stringify(t.text));
+     if(t.dependsOn?.length)console.log("   Prerequisites: "+t.dependsOn.join(", ")+" | "+t.readiness);
      if(t.scope?.length)console.log("   Scope: "+JSON.stringify(t.scope));
      if(t.deliverable)console.log("   Deliverable: "+JSON.stringify(t.deliverable));
      if(t.progress)console.log("   Progress: "+JSON.stringify(t.progress.text));
@@ -151,6 +165,7 @@ async function menu(entries){
     const task=active[Number(index)-1];
     const action=await ask(task.to===c.member&&task.state==="pending"?"1. Approve  2. Decline  3. Cancel  0. Back: ":"3. Cancel  0. Back: ");
     if(["1","2"].includes(action)&&task.to===c.member&&task.state==="pending"){
+     if(action==="1"&&task.readiness!=="ready"){console.log("Cannot approve until prerequisites complete.");continue}
      if(await yes(action==="1"?"Approve only the displayed scope? The agent must still follow your local instructions.":"Decline this request?"))await operator("decide",{task:task.id,accept:action==="1"});
     }
     if(action==="3"){

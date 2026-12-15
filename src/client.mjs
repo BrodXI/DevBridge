@@ -12,7 +12,7 @@ export function makeClient({url,token,fetcher=fetch}){
  const endpoint=relayEndpoint(url,"/v1/action");
  if(!token)throw Error("Missing DevBridge credential");
  return async(op,args={},options={})=>{
-  const requestId=options.requestId??(["status","inbox","heartbeat","delivery","ack"].includes(op)?undefined:randomUUID());
+  const requestId=options.requestId??(["status","inbox","heartbeat","delivery","ack","memory_list"].includes(op)?undefined:randomUUID());
   const body=JSON.stringify({op,args,requestId});
   for(let attempt=0;attempt<2;attempt++){
    let res,data;

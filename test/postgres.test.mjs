@@ -267,3 +267,26 @@ test("co-development limits and cancellation are serialized across database repl
   assert.equal((await r2.act(c.agentToken,"status")).tasks.filter(t=>t.state==="accepted").length,0);
  }finally{try{await p1.query("DELETE FROM devbridge_rooms_v1 WHERE room_id=$1",[a.room])}finally{await Promise.all([p1.end(),p2.end()])}}
 });
+
+test("dependency handoffs and versioned notes survive replica changes",{skip:!connectionString,timeout:15000},async()=>{
+ const a=room(),[c,x]=a.members,p1=new pg.Pool({connectionString}),p2=new pg.Pool({connectionString});
+ try{
+  const r1=await createPostgresRelay(a,{pool:p1}),r2=await createPostgresRelay(a,{pool:p2});
+  await r1.act(x.operatorToken,"settings",{delegation:"auto",memoryEnabled:true});
+  await r2.act(c.operatorToken,"settings",{memoryEnabled:true});
+  const first=await r1.act(c.agentToken,"request",{to:x.id,text:"First"});
+  const second=await r2.act(c.agentToken,"request",{to:x.id,text:"Second",dependsOn:[first.id]});
+  await assert.rejects(r1.act(x.operatorToken,"decide",{task:second.id,accept:true}),e=>e.status===409);
+  await r1.act(x.agentToken,"complete",{task:first.id,result:"Done",checks:["Verified"]});
+  assert.equal((await r2.act(x.agentToken,"status")).tasks.find(t=>t.id===second.id).readiness,"ready");
+  await r2.act(x.operatorToken,"decide",{task:second.id,accept:true});
+  const args={title:"Contract",text:"v1",kind:"interface"};
+  const note=await r1.act(c.agentToken,"memory_put",args);
+  const writes=await Promise.allSettled([r1,r2].map((r,i)=>r.act(c.agentToken,"memory_put",{...args,text:"revision "+i,note:note.id,expectedVersion:1})));
+  assert.equal(writes.filter(v=>v.status==="fulfilled").length,1);
+  assert.equal(writes.find(v=>v.status==="rejected").reason.status,409);
+  assert.equal((await r2.act(x.agentToken,"memory_list")).notes[0].version,2);
+  await r1.act(c.operatorToken,"settings",{memoryEnabled:false});
+  assert.deepEqual((await r2.act(x.agentToken,"memory_list")).notes,[]);
+ }finally{try{await p1.query("DELETE FROM devbridge_rooms_v1 WHERE room_id=$1",[a.room])}finally{await Promise.all([p1.end(),p2.end()])}}
+});

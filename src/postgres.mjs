@@ -2,6 +2,7 @@ import {createHash} from "node:crypto";
 import {z} from "zod";
 import {configSchema,id} from "./protocol.mjs";
 import {createRelay,createRoomEngine,memberDefaults,BridgeError} from "./relay.mjs";
+import {dependencyStates,notifyDependencyChanges} from "./task-graph.mjs";
 const digest=value=>createHash("sha256").update(value).digest("hex");
 export function prepareRooms(raw){
  const list=Array.isArray(raw?.rooms)?raw.rooms:[raw];
@@ -111,6 +112,7 @@ async function manage(client,actor,op,raw,state,roomId,owner,t,hash){
  if(!Object.hasOwn(state.members,a.member))fail(404,"Unknown member");
  await client.query("UPDATE devbridge_credentials_v2 SET active=false WHERE room_id=$1 AND member_id=$2 AND active",[roomId,a.member]);
  Object.assign(state.members[a.member],{revoked:true,paused:true,coordination:false,delegation:"disabled",plan:null,busy:true,lastSeenAt:null});
+ const beforeGraph=dependencyStates(state.tasks);
  // Tombstone the identity: a later invite must use a new ID and cannot inherit its private inbox.
  for(const task of state.tasks){
   if((task.from===a.member||task.to===a.member)&&["pending","accepted"].includes(task.state)){
@@ -119,6 +121,7 @@ async function manage(client,actor,op,raw,state,roomId,owner,t,hash){
    if(state.events.length<100000)state.events.push({seq:++state.seq,from:who,to,kind:"task_decision",at:t,data:{id:task.id,state:"declined",reason:"Membership revoked"}});
   }
  }
+ notifyDependencyChanges(state.tasks,beforeGraph,(to,kind,data)=>{if(!state.members[to]?.revoked&&state.events.length<100000)state.events.push({seq:++state.seq,from:who,to,kind,at:t,data})});
  return {member:a.member,revoked:true};
 }
 async function consumeRate(client,actor,t,limit){

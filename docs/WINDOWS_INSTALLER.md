@@ -17,3 +17,6 @@ Close the old host wizard and AI test sessions before installing 0.1.1. The new 
 
 ## Co-development controls (0.1.2)
 For each local AI choose Delegation settings and enable ask mode for the permitted types, or disable delegation. Tasks / approvals / cancellation lists incoming and outgoing active requests, allows recipient-human approval or decline, and either party's human to cancel. Existing v2 connections and history are preserved; close old sessions before updating both computers. See CO_DEVELOPMENT.md. The wizard cannot forcibly stop an external AI or enforce Studio edits.
+
+## Task dependencies and shared notes (0.1.3)
+The Tasks menu shows prerequisite readiness. The Shared project notes menu allows each human to opt in, review notes and remove their own. Old v2 connection files and private room state are retained; update both clients and stop the old relay before updating. See CO_DEVELOPMENT.md for boundaries and limitations.
