@@ -4,6 +4,7 @@ import {mkdtempSync,rmSync,readFileSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {createServer} from "node:net";
+import {request} from "node:http";
 import {startDashboard} from "../src/desktop/server.mjs";
 import {createController} from "../src/desktop/controller.mjs";
 import {makeClient} from "../src/client.mjs";
@@ -53,10 +54,16 @@ test("dashboard uses explicit same-origin session authorization and fixed static
  const dash=await startDashboard({controller});
  try{
   const headers={"content-type":"application/json",origin:dash.origin,"x-devbridge-session":dash.token};
-  for(const patch of [{origin:"https://evil.example"},{"x-devbridge-session":"wrong"},{host:"evil.example"},{origin:"null"}]){
+  for(const patch of [{origin:"https://evil.example"},{"x-devbridge-session":"wrong"},{origin:"null"}]){
    const res=await fetch(dash.origin+"/api",{method:"POST",headers:{...headers,...patch},body:'{"op":"state"}'});
    assert.equal(res.status,403);assert.equal(res.headers.get("access-control-allow-origin"),null);
   }
+  // Node fetch normalizes Host. Test the real received header via the low-level HTTP client.
+  const spoofed=await new Promise((resolve,reject)=>{
+   const req=request(dash.origin+"/api",{method:"POST",headers:{...headers,host:"evil.example"}},res=>{res.resume();resolve(res.statusCode)});
+   req.on("error",reject);req.end('{"op":"state"}');
+  });
+  assert.equal(spoofed,403);
   const unauthorized=await fetch(dash.origin+"/api",{method:"POST",headers:{"content-type":"application/json"},body:'{"op":"state"}'});
   assert.equal(unauthorized.status,403);
   const good=await fetch(dash.origin+"/api",{method:"POST",headers,body:'{"op":"state"}'});assert.equal(good.status,200);

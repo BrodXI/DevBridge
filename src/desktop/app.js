@@ -47,7 +47,7 @@ function setState(next){
 }
 async function refresh({quiet=false,force=false}={}){
  if(working||!state||!member)return;
- if(!force&&($("dialog").open||content.contains(document.activeElement)&&["INPUT","TEXTAREA","SELECT"].includes(document.activeElement.tagName)))return;
+ if(!force&&($("dialog").open||view==="settings"||view==="messages"||content.contains(document.activeElement)&&["INPUT","TEXTAREA","SELECT"].includes(document.activeElement.tagName)))return;
  const rev=revision,id=member,activeView=view;
  working=true;
  try{
@@ -129,7 +129,7 @@ function renderMessages(){
  const events=snapshot.events??[];
  const rows=events.map(e=>div("item message",div("row",h("strong",{},name(e.from)),tag(e.kind.replaceAll("_"," "))),div("meta","Event #"+e.seq+" · "+time(e.at)),p(e.kind==="message"?e.data.text:snippet(JSON.stringify(e.data,null,2),1500))));
  const send=async()=>{const text=message.value.trim();if(!text||!target.value){notice("Choose a recipient and enter a message.",true);return}if(await command("action",{member,op:"send",args:{to:target.value,text},confirmed:true},"Message sent.")){message.value="";await refresh({force:true,quiet:true})}};
- content.replaceChildren(heading("Messages","Exchange coordination messages with the other agents. This view does not acknowledge or consume their inbox."),div("grid",card("Compose",div("form",field("Recipient",target),field("Message",message),button("Send message",send,"primary",!peers.length))),card("Recent inbox",div("list",rows.length?rows:empty("No messages in this page yet.")),div("actions",button("Previous",()=>{after=0;refresh({force:true})},"secondary",after===0),button("Next page",()=>{after=events.at(-1)?.seq??after;refresh({force:true})},"secondary",events.length<100)))));
+ content.replaceChildren(heading("Messages","Exchange coordination messages with other agents. Refresh to load new messages; this view never consumes their inbox."),div("grid",card("Compose",div("form",field("Recipient",target),field("Message",message),button("Send message",send,"primary",!peers.length))),card("Recent inbox",div("list",rows.length?rows:empty("No messages in this page yet.")),div("actions",button("Previous",()=>{after=0;refresh({force:true})},"secondary",after===0),button("Next page",()=>{after=events.at(-1)?.seq??after;refresh({force:true})},"secondary",events.length<100)))));
 }
 function taskItem(task){
  const actions=[],assignment=task.assignment??1,incoming=task.to===member;
