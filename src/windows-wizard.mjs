@@ -97,9 +97,9 @@ async function menu(entries){
  }
  console.log("Both AIs can run at once using their own pilot folders. AI clients must be separately installed and signed in. Review MCP trust prompts; do not use other write-capable MCPs or your real game. Delegation defaults off.");
  while(true){
-  const choice=await ask("\n1. Check all connections  2. Send test message  3. Read inbox  4. Delegation ask/off  5. Show AI project folder  0. Exit\nChoose: ");
+  const choice=await ask("\n1. Check all connections  2. Send test message  3. Read inbox  4. Delegation settings  5. Show AI project folder  6. Tasks / approvals / cancellation  0. Exit\nChoose: ");
   if(choice==="0")return;
-  if(!["1","2","3","4","5"].includes(choice))continue;
+  if(!["1","2","3","4","5","6"].includes(choice))continue;
   try{
    if(choice==="1"){
     for(const {c} of entries){
@@ -125,11 +125,39 @@ async function menu(entries){
     if(!events.length)console.log("Inbox empty. This view does not acknowledge events.");
    }
    if(choice==="4"){
-    const choice=await ask("Type ask for human approval, or disabled: ");
-    if(["ask","disabled"].includes(choice))await operator("settings",{delegation:choice});
+    const mode=await ask("Type ask for human approval, or disabled: ");
+    if(mode==="disabled")await operator("settings",{delegation:"disabled"});
+    if(mode==="ask"){
+     const kinds=await ask("Allowed types: 1. Implementation  2. Consultation  3. Review  4. All  0. Back: ");
+     const selected={"1":["implementation"],"2":["consultation"],"3":["review"],"4":["implementation","consultation","review"]}[kinds];
+     if(selected)await operator("settings",{delegation:"ask",taskKinds:selected});
+    }
     console.log("No automatic delegation enabled.");
    }
    if(choice==="5")await run("explorer.exe",[project]).catch(()=>{console.log(project)});
+   if(choice==="6"){
+    const {tasks}=await operator("status");
+    const active=tasks.filter(t=>["pending","accepted"].includes(t.state));
+    for(const [i,t] of active.entries()){
+     console.log((i+1)+". "+t.id+" | "+(t.kind??"implementation")+" | "+t.from+" -> "+t.to+" | "+t.state);
+     console.log("   Untrusted task text: "+JSON.stringify(t.text));
+     if(t.scope?.length)console.log("   Scope: "+JSON.stringify(t.scope));
+     if(t.deliverable)console.log("   Deliverable: "+JSON.stringify(t.deliverable));
+     if(t.progress)console.log("   Progress: "+JSON.stringify(t.progress.text));
+    }
+    if(!active.length){console.log("No active tasks.");continue}
+    const index=await ask("Task number or 0 to return: ");
+    if(!/^[1-9][0-9]*$/.test(index)||!active[Number(index)-1])continue;
+    const task=active[Number(index)-1];
+    const action=await ask(task.to===c.member&&task.state==="pending"?"1. Approve  2. Decline  3. Cancel  0. Back: ":"3. Cancel  0. Back: ");
+    if(["1","2"].includes(action)&&task.to===c.member&&task.state==="pending"){
+     if(await yes(action==="1"?"Approve only the displayed scope? The agent must still follow your local instructions.":"Decline this request?"))await operator("decide",{task:task.id,accept:action==="1"});
+    }
+    if(action==="3"){
+     const reason=await ask("Cancellation reason: ");
+     if(reason&&await yes("Cancel this delegated task? This does not forcibly stop an external AI process."))await operator("cancel",{task:task.id,reason});
+    }
+   }
   }catch(e){console.log("Operation failed: "+(e.status??e.name))}
  }
 }

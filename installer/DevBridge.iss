@@ -1,7 +1,7 @@
 [Setup]
 AppId={{F54037CE-3528-4A8E-83E8-D9936C417B5A}
 AppName=DevBridge Pilot
-AppVersion=0.1.1
+AppVersion=0.1.2
 AppPublisher=DevBridge
 DefaultDirName={localappdata}\Programs\DevBridge
 DefaultGroupName=DevBridge

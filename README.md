@@ -31,6 +31,9 @@ npm run control -- settings '{"paused":true}'
 ```
 PowerShell users can call the same CLI with JSON passed as an argument, using their shell's quoting rules. Coordination defaults on, delegation disabled, busy true, pause false. Delegation modes: disabled, ask (human approves), idle (accept only if agent reports idle, otherwise ask), auto (auto-accept). Disable/pause rejects outstanding incoming requests and marks accepted tasks declined; it cannot terminate AI work yet. Direct messages are peer collaboration data, not authorized human instructions.
 
+## Co-development pilot (Phase 4A)
+See [co-development guide](docs/CO_DEVELOPMENT.md). Structured implementation, consultation and review requests, per-type human permissions, progress and cancellation are available through MCP and the Windows pilot menu. No automatic model launch or forced interruption of external AI sessions.
+
 ## AI workflow
 See AGENTS.md and CLAUDE.md. MCP exposes status, inbox, send, announce, reserve, renew, release, request, complete and busy. Incoming messages are fetched manually/polled by agents. No invisible prompt injection or automatic peer task execution is implemented.
 

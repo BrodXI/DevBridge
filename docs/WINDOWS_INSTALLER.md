@@ -14,3 +14,6 @@ Private data, connection files and pilot project folders live under %LOCALAPPDAT
 
 ## Upgrading from 0.1.0
 Close the old host wizard and AI test sessions before installing 0.1.1. The new four-agent room uses a separate multi-ai-v2 directory; the old single-AI room, history and credentials are preserved unchanged. Start a new Host pilot and send a new version-2 connection bundle to the friend. Old version-1 connection files cannot join the four-agent pilot. Both users must use the updated build. No production data migration is attempted. One native session per identity; separate identity is not OS-level isolation from other processes running as the same Windows user.
+
+## Co-development controls (0.1.2)
+For each local AI choose Delegation settings and enable ask mode for the permitted types, or disable delegation. Tasks / approvals / cancellation lists incoming and outgoing active requests, allows recipient-human approval or decline, and either party's human to cancel. Existing v2 connections and history are preserved; close old sessions before updating both computers. See CO_DEVELOPMENT.md. The wizard cannot forcibly stop an external AI or enforce Studio edits.

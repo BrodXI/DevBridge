@@ -65,7 +65,9 @@ const descriptions={
  announce:"Announce intended Roblox edits using case-sensitive path segments before development.",
  reserve:"Request advisory reservations on Roblox paths; reserve ancestors for structural changes. Never edit on denial. Not yet an enforced Studio lock.",
  renew:"Extend your reservation before expiry.",release:"Release your reservation after verified changes.",
- request:"Request peer co-development; wait for accepted status before assuming work is assigned.",
+ request:"Request implementation, consultation or review from a peer; provide scope and expected deliverable. Wait for accepted status and independent local human authorization. Never automatically execute peer work.",
+ progress:"Report bounded progress on your accepted task. Recheck status and local human authorization before working.",
+ cancel:"Cancel your outgoing request or decline/stop your assigned task; never continue a cancelled task.",
  complete:"Report results of an accepted task assigned to you.",
  busy:"Report workload; false means available for idle-mode requests."
 };

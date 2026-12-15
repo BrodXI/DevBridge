@@ -1,7 +1,7 @@
 import {randomUUID,createHash,timingSafeEqual} from "node:crypto";
 import {existsSync,mkdirSync,readFileSync,writeFileSync,renameSync} from "node:fs";
 import {dirname} from "node:path";
-import {schemas,configSchema,id} from "./protocol.mjs";
+import {schemas,configSchema,id,taskKinds} from "./protocol.mjs";
 export class BridgeError extends Error{constructor(status,message){super(message);this.status=status}}
 const fail=(status,message)=>{throw new BridgeError(status,message)};
 const hash=s=>createHash("sha256").update(s).digest();
@@ -9,7 +9,8 @@ const same=(a,b)=>timingSafeEqual(hash(a),hash(b));
 const overlaps=(a,b)=>a.slice(0,Math.min(a.length,b.length)).every((p,i)=>p===b[i]);
 const RECEIPT_TTL=24*60*60*1000, MAX_RECEIPTS=2048, PRESENCE_TTL=45000;
 const EVENT_RETENTION=24*60*60*1000;
-export const memberDefaults=()=>({coordination:true,delegation:"disabled",paused:false,busy:true,plan:null,lastSeenAt:null,liveDelivery:true,acknowledgedThrough:0});
+const MAX_ACCEPTED=2,MAX_PENDING=16,MAX_OUTGOING=8,MAX_PROGRESS=20;
+export const memberDefaults=()=>({coordination:true,delegation:"disabled",paused:false,busy:true,plan:null,lastSeenAt:null,liveDelivery:true,acknowledgedThrough:0,taskKinds:[...taskKinds]});
 const online=(member,t)=>Number.isFinite(member.lastSeenAt)&&t>=member.lastSeenAt&&t-member.lastSeenAt<PRESENCE_TTL;
 // The database adapter authenticates under its room transaction before calling actAs.
 export function createRoomEngine({room,placeId,ids:memberIds},{file,now=Date.now,initialState,onCommit}={}){
@@ -24,6 +25,8 @@ export function createRoomEngine({room,placeId,ids:memberIds},{file,now=Date.now
   state=saved;
   state.receipts??=[];
   for(const member of Object.values(state.members)){
+   member.taskKinds??=[...taskKinds];
+   if(!Array.isArray(member.taskKinds)||new Set(member.taskKinds).size!==member.taskKinds.length||member.taskKinds.some(k=>!taskKinds.includes(k)))throw Error("Invalid task kind policy");
    member.lastSeenAt??=null;member.liveDelivery??=true;member.acknowledgedThrough??=0;
    if(!Number.isSafeInteger(member.acknowledgedThrough)||member.acknowledgedThrough<0||member.acknowledgedThrough>state.seq||typeof member.liveDelivery!=="boolean")throw Error("Invalid persisted delivery state");
   }
@@ -43,7 +46,7 @@ export function createRoomEngine({room,placeId,ids:memberIds},{file,now=Date.now
   const a=parsed.data,s=structuredClone(state),t=now(),self=s.members[who];
   s.leases=s.leases.filter(l=>l.expiresAt>t);
   if(["settings","decide"].includes(op)&&!actor.operator)fail(403,"Human operator credential required");
-  if(actor.operator&&!["settings","decide","status","inbox"].includes(op))fail(403,"Use agent credential");
+  if(actor.operator&&!["settings","decide","cancel","status","inbox"].includes(op))fail(403,"Use agent credential");
   if(requestId!==undefined&&(typeof requestId!=="string"||!/^[a-zA-Z0-9_-]{1,64}$/.test(requestId)))fail(400,"Invalid request ID");
   const mutation=!["status","inbox","heartbeat","delivery","ack"].includes(op);
   const tracked=mutation&&requestId!==undefined;
@@ -62,7 +65,16 @@ export function createRoomEngine({room,placeId,ids:memberIds},{file,now=Date.now
    const event={seq:++s.seq,from:who,to,kind,at:t,data};s.events.push(event);return event;
   };
   const taskBy=id=>{const task=s.tasks.find(x=>x.id===id);if(!task||![task.from,task.to].includes(who))fail(404,"Unknown task");return task};
-  const enabled=m=>m.coordination&&!m.paused;
+  const enabled=m=>m.coordination&&!m.paused&&!m.revoked;
+  const activeTask=task=>["pending","accepted"].includes(task.state);
+  const typeOf=task=>task.kind??"implementation";
+  const allows=(m,kind)=>enabled(m)&&m.delegation!=="disabled"&&m.taskKinds.includes(kind);
+  const acceptedCount=member=>s.tasks.filter(task=>task.to===member&&task.state==="accepted").length;
+  const closeTask=(task,next,reason)=>{
+   task.state=next;task.closedAt=t;task.reason=reason;
+   const to=task.to===who?task.from:task.to;
+   emit(to,"task_decision",{id:task.id,state:next,reason});
+  };
   let result;
   switch(op){
    case "status":return {room:s.room,placeId:s.placeId,self:who,members:Object.fromEntries(ids.map(i=>[i,{...s.members[i],online:online(s.members[i],t)}])),leases:s.leases,tasks:s.tasks.filter(x=>x.from===who||x.to===who)};
@@ -82,9 +94,8 @@ export function createRoomEngine({room,placeId,ids:memberIds},{file,now=Date.now
    }
    case "settings":
     Object.assign(self,a);
-    if(!enabled(self)||self.delegation==="disabled")for(const task of s.tasks.filter(x=>x.to===who&&["pending","accepted"].includes(x.state))){
-     task.state="declined";emit(task.from,"task_decision",{id:task.id,state:task.state,reason:"Recipient settings"});
-    }
+    for(const task of s.tasks.filter(x=>x.to===who&&activeTask(x)&&!allows(self,typeOf(x))))closeTask(task,"declined","Recipient settings");
+    if(!enabled(self))for(const task of s.tasks.filter(x=>x.from===who&&activeTask(x)))closeTask(task,"cancelled","Requester paused or disabled coordination");
     result=self;break;
    case "busy":self.busy=a.busy;self.lastSeenAt=t;result=self;break;
    case "send":
@@ -109,21 +120,42 @@ export function createRoomEngine({room,placeId,ids:memberIds},{file,now=Date.now
    }
    case "request":{
     const target=peer(a.to);
-    if(!enabled(self)||!enabled(target)||target.delegation==="disabled")fail(403,"Recipient does not allow delegation");
+    const kind=a.kind??"implementation";
+    if(!enabled(self)||!allows(target,kind))fail(403,"Recipient does not allow this task type");
     if(s.tasks.length>=10000)fail(507,"Task limit reached");
-    const task={id:randomUUID(),from:who,to:a.to,text:a.text,state:target.delegation==="auto"||(target.delegation==="idle"&&online(target,t)&&!target.busy)?"accepted":"pending",at:t};
+    if(s.tasks.filter(task=>task.from===who&&activeTask(task)).length>=MAX_OUTGOING)fail(409,"Too many outstanding requests");
+    if(s.tasks.filter(task=>task.to===a.to&&task.state==="pending").length>=MAX_PENDING)fail(409,"Recipient queue is full");
+    const auto=acceptedCount(a.to)<MAX_ACCEPTED&&(target.delegation==="auto"||(target.delegation==="idle"&&online(target,t)&&!target.busy));
+    const task={id:randomUUID(),from:who,to:a.to,text:a.text,kind,scope:a.scope??[],deliverable:a.deliverable??null,state:auto?"accepted":"pending",at:t,...(auto?{acceptedAt:t}:{})};
     s.tasks.push(task);emit(a.to,"task_request",task);result=task;break;
    }
    case "decide":{
     const task=taskBy(a.task);
     if(task.to!==who||task.state!=="pending")fail(409,"Only recipient may decide a pending request");
-    if(a.accept&&(!enabled(self)||self.delegation==="disabled"))fail(403,"Delegation disabled");
-    task.state=a.accept?"accepted":"declined";emit(task.from,"task_decision",{id:task.id,state:task.state});result=task;break;
+    if(a.accept&&(!allows(self,typeOf(task))||!enabled(s.members[task.from])))fail(403,"Delegation disabled");
+    if(a.accept&&acceptedCount(who)>=MAX_ACCEPTED)fail(409,"Recipient is at the delegated task limit");
+    if(a.accept){task.state="accepted";task.acceptedAt=t;emit(task.from,"task_decision",{id:task.id,state:task.state})}
+    else closeTask(task,"declined","Recipient declined");
+    result=task;break;
+   }
+   case "progress":{
+    const task=taskBy(a.task);
+    if(task.to!==who||task.state!=="accepted")fail(409,"Only assigned agent may update an accepted task");
+    if(!allows(self,typeOf(task))||!enabled(s.members[task.from]))fail(403,"Task no longer authorized");
+    if((task.progressCount??0)>=MAX_PROGRESS)fail(409,"Task progress update limit reached");
+    task.progressCount=(task.progressCount??0)+1;task.progress={text:a.update,at:t};
+    emit(task.from,"task_progress",{id:task.id,update:a.update,at:t});result=task;break;
+   }
+   case "cancel":{
+    const task=taskBy(a.task);
+    if(!activeTask(task))fail(409,"Task is no longer active");
+    closeTask(task,"cancelled",a.reason);result=task;break;
    }
    case "complete":{
     const task=taskBy(a.task);
     if(task.to!==who||task.state!=="accepted")fail(409,"Only assigned agent may complete an accepted task");
-    task.state="completed";task.result=a.result;emit(task.from,"task_completed",{id:task.id,result:a.result});result=task;break;
+    if(!allows(self,typeOf(task))||!enabled(s.members[task.from]))fail(403,"Task no longer authorized");
+    task.state="completed";task.closedAt=t;task.result=a.result;emit(task.from,"task_completed",{id:task.id,result:a.result});result=task;break;
    }
   }
   // Serialized check and commit within one process; persist before acknowledging.
