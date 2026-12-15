@@ -163,8 +163,10 @@ test("handoff and reassignment fence old assignees, preserve dependencies and re
  assert.equal(moved.assignment,3);assert.equal(moved.state,"pending");assert.equal(moved.progress,undefined);
  assert.equal(act(b.agentToken,"status").tasks.length,0);
  denied(()=>act(b.agentToken,"complete",{task:task.id,result:"Late"}),404);
- act(c.operatorToken,"decide",{task:task.id,accept:true});
- act(c.agentToken,"complete",{task:task.id,result:"Done"});
+ denied(()=>act(c.operatorToken,"decide",{task:task.id,accept:true}),409);
+ act(c.operatorToken,"decide",{task:task.id,accept:true,expectedAssignment:3});
+ denied(()=>act(c.agentToken,"complete",{task:task.id,result:"Stale"}),409);
+ act(c.agentToken,"complete",{task:task.id,result:"Done",expectedAssignment:3});
 });
 test("managed run is human-only, exact, exclusive, and cannot publish after cancellation or opt-out",()=>{
  const {act}=createRelay(config);

@@ -20,3 +20,6 @@ For each local AI choose Delegation settings and enable ask mode for the permitt
 
 ## Task dependencies and shared notes (0.1.3)
 The Tasks menu shows prerequisite readiness. The Shared project notes menu allows each human to opt in, review notes and remove their own. Old v2 connection files and private room state are retained; update both clients and stop the old relay before updating. See CO_DEVELOPMENT.md for boundaries and limitations.
+
+## Full Phase 4 pilot (0.1.4)
+Use Tasks / approvals / cancellation to approve or reassign pending requests, and Managed task execution to enable and launch individually approved read-only tasks or recover a confirmed stopped run. AIs can use work_plan and handoff through MCP. Native AI executables must already be installed and signed in. Both computers should upgrade together; no new connection file is needed. The authenticated two-machine pilot and real Studio enforcement remain unqualified.

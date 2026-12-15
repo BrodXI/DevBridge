@@ -90,6 +90,7 @@ export function createRoomEngine({room,placeId,ids:memberIds},{file,now=Date.now
   };
   const running=task=>task.execution?.state==="running";
   const assignment=task=>task.assignment??1;
+  const ensureAssignment=(task,expected)=>{if((expected??1)!==assignment(task))fail(409,"Assignment changed; refresh task status")};
   const ensureAssigned=task=>{
    if(task.to!==who||task.state!=="accepted")fail(409,"Only assigned agent may act on an accepted task");
    if(!allows(self,typeOf(task))||!enabled(s.members[task.from]))fail(403,"Task no longer authorized");
@@ -215,7 +216,7 @@ export function createRoomEngine({room,placeId,ids:memberIds},{file,now=Date.now
     result={group,tasks:[...steps.values()]};break;
    }
    case "handoff":{
-    const task=taskBy(a.task);ensureAssigned(task);
+    const task=taskBy(a.task);ensureAssigned(task);ensureAssignment(task,a.expectedAssignment);
     if(running(task))fail(409,"Stop managed execution before handing off");
     if((task.handoffs??0)>=4)fail(409,"Handoff limit reached");
     if(s.tasks.filter(x=>x.to===who&&x.state==="pending").length>=MAX_PENDING)fail(409,"Recipient queue is full");
@@ -259,6 +260,7 @@ export function createRoomEngine({room,placeId,ids:memberIds},{file,now=Date.now
    case "decide":{
     const task=taskBy(a.task);
     if(task.to!==who||task.state!=="pending")fail(409,"Only recipient may decide a pending request");
+    ensureAssignment(task,a.expectedAssignment);
     if(a.accept&&(!allows(self,typeOf(task))||!enabled(s.members[task.from])))fail(403,"Delegation disabled");
     if(a.accept&&beforeGraph.get(task.id)!=="ready")fail(409,"Prerequisites are not complete");
     if(a.accept&&acceptedCount(who)>=MAX_ACCEPTED)fail(409,"Recipient is at the delegated task limit");
@@ -270,6 +272,7 @@ export function createRoomEngine({room,placeId,ids:memberIds},{file,now=Date.now
     const task=taskBy(a.task);
     if(task.to!==who||task.state!=="accepted")fail(409,"Only assigned agent may update an accepted task");
     if(!allows(self,typeOf(task))||!enabled(s.members[task.from]))fail(403,"Task no longer authorized");
+    ensureAssignment(task,a.expectedAssignment);
     if(running(task))fail(409,"Managed execution owns this task");
     if((task.progressCount??0)>=MAX_PROGRESS)fail(409,"Task progress update limit reached");
     task.progressCount=(task.progressCount??0)+1;task.progress={text:a.update,at:t};
@@ -281,7 +284,7 @@ export function createRoomEngine({room,placeId,ids:memberIds},{file,now=Date.now
     closeTask(task,"cancelled",a.reason);result=task;break;
    }
    case "complete":{
-    const task=taskBy(a.task);ensureAssigned(task);
+    const task=taskBy(a.task);ensureAssigned(task);ensureAssignment(task,a.expectedAssignment);
     if(running(task))fail(409,"Managed execution owns this task");
     result=completeTask(task,a);break;
    }

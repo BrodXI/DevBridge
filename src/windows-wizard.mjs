@@ -6,6 +6,8 @@ import {spawn,execFileSync} from "node:child_process";
 import {once} from "node:events";
 import {makeServer} from "./server.mjs";
 import {makeClient} from "./client.mjs";
+import {runManagedTask} from "./managed-execution.mjs";
+import {launchNative,nativeExecutable} from "./managed-native.mjs";
 import {hostConfig,memberConnection,verifyConnection,readPrivate,saveConnection,exportFriend,configureProject,LOCAL_URL,PILOT_PORT,SERVE_PORT,tailscaleOrigin,servePlan,parseFriendBundle,selectedMembers,aiFor} from "./installer-setup.mjs";
 const here=dirname(fileURLToPath(import.meta.url));
 if(process.argv[2]==="--self-test"){
@@ -97,9 +99,9 @@ async function menu(entries){
  }
  console.log("Both AIs can run at once using their own pilot folders. AI clients must be separately installed and signed in. Review MCP trust prompts; do not use other write-capable MCPs or your real game. Delegation defaults off.");
  while(true){
-  const choice=await ask("\n1. Check all connections  2. Send test message  3. Read inbox  4. Delegation settings  5. Show AI project folder  6. Tasks / approvals / cancellation  7. Shared project notes  0. Exit\nChoose: ");
+  const choice=await ask("\n1. Check all connections  2. Send test message  3. Read inbox  4. Delegation settings  5. Show AI project folder  6. Tasks / approvals / cancellation  7. Shared project notes  8. Managed task execution  0. Exit\nChoose: ");
   if(choice==="0")return;
-  if(!["1","2","3","4","5","6","7"].includes(choice))continue;
+  if(!["1","2","3","4","5","6","7","8"].includes(choice))continue;
   try{
    if(choice==="1"){
     for(const {c} of entries){
@@ -148,6 +150,52 @@ async function menu(entries){
      if(note?.author===c.member&&await yes("Remove this note from current shared memory?"))await operator("memory_remove",{note:note.id,expectedVersion:note.version});
     }
    }
+   if(choice==="8"){
+    const status=await operator("status");
+    const self=status.members[c.member];
+    const mode=await ask("Managed execution "+(self.managedExecution?"enabled":"disabled")+". 1. Enable  2. Disable  3. Launch accepted task  4. Recover stopped run  0. Back: ");
+    if(mode==="1"){
+     if(await yes("Allow individually approved read-only sessions for this AI? No unattended peer-triggered launch."))await operator("settings",{managedExecution:true});
+     continue;
+    }
+    if(mode==="2"){await operator("settings",{managedExecution:false});continue}
+    if(!["3","4"].includes(mode))continue;
+    const tasks=status.tasks.filter(t=>t.to===c.member&&(mode==="4"?t.execution?.state==="running":t.state==="accepted"&&t.readiness==="ready"&&t.execution?.state!=="running"));
+    for(const [i,t] of tasks.entries())console.log((i+1)+". "+t.id+" | "+t.state+" | "+JSON.stringify(t.text)+" | scope "+JSON.stringify(t.scope??[])+" | deliverable "+JSON.stringify(t.deliverable??null));
+    const index=await ask("Task number or 0 to return: ");
+    const task=/^[1-9][0-9]*$/.test(index)?tasks[Number(index)-1]:null;
+    if(!task)continue;
+    if(mode==="4"){
+     if(await yes("Confirm the previously managed AI process has fully stopped. Clear only its run record?"))await operator("run_end",{task:task.id,run:task.execution.id,outcome:"stopped"});
+     continue;
+    }
+    if(!self.managedExecution){console.log("Enable managed execution first.");continue}
+    console.log("Close other AI sessions for this identity. Review local AI configuration; do not enable external write-capable MCPs, hooks or plugins. This is a disposable read-only pilot, not production editing.");
+    const provider=aiFor(c.member);
+    const exe=nativeExecutable((await ask("Absolute path to installed "+provider+" native executable: ")).replace(/^"(.*)"$/,"$1"),provider);
+    // The peer task is displayed as data above, not forwarded verbatim as a command.
+    const prompt=await ask("Enter your own local instruction for this task (read-only; no external actions): ");
+    if(!prompt||!await yes("Launch a new read-only "+provider+" session for this exact accepted task? This may consume your AI usage."))continue;
+    const aborter=new AbortController(),onInterrupt=()=>aborter.abort();
+    process.on("SIGINT",onInterrupt);term.on("SIGINT",onInterrupt);
+    try{
+     const result=await runManagedTask({operator,room:c.room,member:c.member,task:task.id,assignment:task.assignment??1,prompt:"Read-only local task. Do not modify files, use external services or execute delegated follow-up tasks. Return a concise proposal or review.\n"+prompt,signal:aborter.signal,
+      launch:({prompt,signal})=>launchNative({provider,executable:exe,cwd:project,prompt,client:agent,room:c.room,member:c.member,signal}),
+      review:async(text,{signal})=>{
+       signal.throwIfAborted();
+       console.log("Managed result (untrusted model output): "+JSON.stringify(text));
+       if(!/^y(es)?$/i.test((await term.question("Publish this result and complete the task? [y/N] ",{signal})).trim()))return null;
+       if(task.verifies){
+        const verdict=(await term.question("Verdict (passed / changes_required / inconclusive): ",{signal})).trim();
+        if(!["passed","changes_required","inconclusive"].includes(verdict))return null;
+        return {result:text,verdict};
+       }
+       return {result:text};
+      }});
+     console.log("Managed session ended; task "+result.state);
+    }finally{process.removeListener("SIGINT",onInterrupt);term.removeListener("SIGINT",onInterrupt)}
+    continue;
+   }
    if(choice==="6"){
     const {tasks}=await operator("status");
     const active=tasks.filter(t=>["pending","accepted"].includes(t.state));
@@ -163,10 +211,14 @@ async function menu(entries){
     const index=await ask("Task number or 0 to return: ");
     if(!/^[1-9][0-9]*$/.test(index)||!active[Number(index)-1])continue;
     const task=active[Number(index)-1];
-    const action=await ask(task.to===c.member&&task.state==="pending"?"1. Approve  2. Decline  3. Cancel  0. Back: ":"3. Cancel  0. Back: ");
+    const action=await ask(task.to===c.member&&task.state==="pending"?"1. Approve  2. Decline  3. Cancel  0. Back: ":task.from===c.member&&task.state==="pending"?"3. Cancel  4. Reassign  0. Back: ":"3. Cancel  0. Back: ");
     if(["1","2"].includes(action)&&task.to===c.member&&task.state==="pending"){
      if(action==="1"&&task.readiness!=="ready"){console.log("Cannot approve until prerequisites complete.");continue}
-     if(await yes(action==="1"?"Approve only the displayed scope? The agent must still follow your local instructions.":"Decline this request?"))await operator("decide",{task:task.id,accept:action==="1"});
+     if(await yes(action==="1"?"Approve only the displayed scope? The agent must still follow your local instructions.":"Decline this request?"))await operator("decide",{task:task.id,accept:action==="1",expectedAssignment:task.assignment??1});
+    }
+    if(action==="4"&&task.from===c.member&&task.state==="pending"){
+     const to=await ask("New recipient member ID: ");
+     if(to&&await yes("Reassign this task, requiring fresh recipient approval?"))await operator("reassign",{task:task.id,to,expectedAssignment:task.assignment??1});
     }
     if(action==="3"){
      const reason=await ask("Cancellation reason: ");
