@@ -1,5 +1,28 @@
 # DevBridge roadmap
 
+**Current verified build: v0.2.0 Desktop Edition** ([commit 65bfe51](https://github.com/BrodXI/DevBridge/commit/65bfe514ed2c03c1f6048c1ccdeafc791e8c7fd8)). All seven core CI and installer jobs passed ([core CI](https://github.com/BrodXI/DevBridge/actions/runs/49435019635), [Windows installer and GUI smoke](https://github.com/BrodXI/DevBridge/actions/runs/49435019624)). Implementation and automated qualification are distinct from real authenticated client acceptance.
+
+## Status at a glance
+
+| Phase | Status |
+|---|---|
+| 0 — Foundation | Implemented and tested |
+| 1A–1C — Reliable relay, secure rooms, live delivery | Implemented and CI-qualified |
+| 1D — Deployment | Portable HTTPS deployment tested; public-host pilot pending; optional for private Tailscale use |
+| 2A–2C.1 — Claude/Codex adapters | Implemented and protocol-tested |
+| 2C.2 — Real AI-to-AI pilot | **Next priority: real authenticated two-computer validation** |
+| 3 — Roblox Studio | Optional integration; deferred |
+| 4A–4C — Co-development | Pilot implementation and automated tests complete; real-client acceptance pending |
+| 5 — Desktop UI | v0.2.0 native dashboard and installer tested; UX refinement and release hardening pending |
+
+## Next development priorities
+
+- [ ] Test Host and Join on two separate Windows computers, each with Claude, Codex or both. Verify private Tailscale or ordinary HTTPS connectivity, reconnect and separate identities.
+- [ ] Prove bidirectional active-turn communication with authenticated Claude Code and Codex clients; record actual versions and lifecycle behavior. Validate managed execution, approval, handoff, cancellation and shared knowledge in genuine sessions.
+- [ ] Improve desktop usability: guided connection diagnostics, clearer onboarding and native-client launch/configuration, notification/activity views and actionable errors. Preserve existing connections and operator boundaries.
+- [ ] Harden release distribution: stable download/release channel, signed installer and verified updates, migration/recovery checks, optional hosted relay.
+- [ ] Develop optional integrations only as needed. Roblox Studio is not required for general coding; Studio-specific production edit enforcement remains unimplemented.
+
 ## Product contract
 Two humans on different networks use their own Claude Code and Codex clients on a shared project. Roblox Studio Team Create is an optional integration, not a prerequisite for general co-development. Each agent automatically announces work, exchanges messages both ways during active development, negotiates interfaces and edits compatibly. Either may request co-development, review or consultation. Each human independently controls delegation, approvals, idle help, live message delivery, pause and shared project memory. Disabling co-development must not disable conflict protection. No additional model API key should be required merely to relay messages; supported local client integrations must be used, not account-token extraction.
 
@@ -12,7 +35,7 @@ Two humans on different networks use their own Claude Code and Codex clients on 
 - Keep Node.js 22+ and the existing MCP protocol during the first networking milestones; migrate to TypeScript incrementally once the interfaces settle. Prefer PostgreSQL for the hosted, transactional multi-room relay, with explicit migrations. Evaluate WebSockets for low-latency delivery; authenticated replay remains the source of truth.
 - A trusted HTTPS host (Railway or an equivalent service) relays authenticated events between local clients. Each human runs their own AI client and operator controls; the relay never needs model account credentials. Studio connections stay local to the two computers. No hosting vendor or paid deployment is committed yet.
 - Native Claude Code and Codex adapters consume the same event stream and report actual session state. Roblox mutation proxy enforces reservations separately from optional co-development.
-- A later Tauri/React desktop app should wrap the working local clients and operator interface; avoid adding a GUI dependency to the core relay. GitHub Actions qualifies Node 22/24 on Windows/Linux.
+- The Windows desktop app now uses a native WinForms/WebView2 shell and an isolated loopback operator service. Keep GUI dependencies out of the core relay; evaluate alternative desktop frameworks only if justified. GitHub Actions qualifies Node 22/24 on Windows/Linux.
 
 ## Phase 1 — two-machine connectivity and security
 ### Milestones
@@ -29,7 +52,7 @@ Two humans on different networks use their own Claude Code and Codex clients on 
 ## Phase 2 — genuine live Claude/Codex integration (in progress)
 - **2A:** opt-in Claude custom channel adapter and explicit receipt protocol; real stdio MCP qualification passed at 5656c91 (run 49076445871). See [native integration guide](NATIVE_INTEGRATION.md). Research-preview real-client validation remains required.
 - **2B (pilot implementation):** managed fresh read-only Codex App Server turn, opt-in metadata-only steering, exact active-turn fencing, explicit MCP receipts and fail-closed handling of server requests. No existing desktop-session attachment claim. Protocol fixture and real relay tests passed at 2ee43fc (run 49078107382); authenticated client qualification pending.
-- **2C.1 (automated interoperability):** both real MCP subprocesses plus a managed Codex JSON-RPC subprocess fixture, shared relay and PostgreSQL replicas; bidirectional delivery, explicit receipts, reconnect, contention, human approval boundaries and conservative workload. CI pending. **2C.2:** genuine authenticated Claude/Codex sessions on two computers, native lifecycle verification and durable adapter deduplication remain acceptance gates.
+- **2C.1 (automated interoperability):** both real MCP subprocesses plus a managed Codex JSON-RPC subprocess fixture, shared relay and PostgreSQL replicas; bidirectional delivery, explicit receipts, reconnect, contention, human approval boundaries and conservative workload. CI qualified at ee55ff0 (run 49153600987). **2C.2:** genuine authenticated Claude/Codex sessions on two computers, native lifecycle verification and durable adapter deduplication remain acceptance gates.
 - Claude Code Channels: verify current version and custom channel registration; relay peer events as typed external data, and support outbound reply. Preserve user approval semantics.
 - Codex App Server: launch a managed local server, bind thread and active turn, use supported turn steering and thread/turn notifications; verify whether existing Codex desktop sessions can be safely attached before promising it. Do not scrape credentials or bypass permission requests.
 - Durable recipient acknowledgements, delivery deduplication, bounded messages, loop prevention, priority and backpressure. Busy/idle should derive from actual session events. Peer messages must never masquerade as human instructions. Incoming requests should not launch work unless policy permits and the user has authorized that scope.
@@ -43,13 +66,13 @@ Two humans on different networks use their own Claude Code and Codex clients on 
 - Respect Team Create replication and draft/live workflows. Run real test-place simultaneous script and structural edits, including latency and stale state. Do not test on production game.
 
 ## Phase 4 — co-development (prioritized ahead of Phase 3 at user request)
-- **4A:** structured implementation/consultation/review requests, per-type human settings, bounded concurrency/queues, progress and cancellation, human approval menu. CI qualified at 12a7702 (49426577797); real model pilot pending. No automatic model launch or forced external stop.
+- **4A:** structured implementation/consultation/review requests, per-type human settings, bounded concurrency/queues, progress and cancellation, human approval menu. CI qualified at 12a7702 (49426577797); real model pilot pending. Phase 4A itself does not launch models or force external stops; the later 4C pilot provides individually approved managed read-only execution.
 - **4B.1:** immutable requester-owned prerequisite graph, ready/waiting/failed status, dependency notices, structured handoff results and per-agent opt-in versioned project notes. CI qualified at a9731f8 (49427354206). **4B.2:** atomic bounded multi-agent plans, independent linked review verdicts, explicit handoff and operator reassignment; CI qualified at 4333386 (49429945475).
-- **4C:** operator-approved single-task managed read-only launch/stop and durable execution fencing; automated qualification and real authenticated two-computer pilot are separate gates. Phase 3 is required only if using DevBridge as protection for production Studio edits; it is optional for general coding.
+- **4C:** operator-approved single-task managed read-only launch/stop and durable execution fencing; automated qualification passed at 4333386 (run 49429945475); real authenticated two-computer pilot remains a separate gate. Phase 3 is required only if using DevBridge as protection for production Studio edits; it is optional for general coding.
 Task graph, consultation and peer-review requests, role assignment, interfaces, task cancellation, workload awareness, maximum concurrency, cycle prevention, user priority, acceptance and completion callbacks, structured results, joint testing, dependency notices and bounded project memory. User switches for each type; permission changes prevent new work and safely stop existing delegated work, not unrelated human tasks.
 
 ## Phase 5 — desktop application and deployment
-Early Windows pilot installer: bundled runtime, Host/Join guided setup with independent Claude/Codex/both selection, four distinct agent identities, private friend file, optional Tailscale Serve and isolated MCP configs. 0.2.0 desktop pilot: native WebView2 dashboard, general Host/Join without Studio ID, local-only operator control service, agent presence, inbox, task board, shared notes, permissions, and managed execution. Signing, automatic update and authenticated two-computer validation remain later gates.
+Early Windows pilot installer: bundled runtime, Host/Join guided setup with independent Claude/Codex/both selection, four distinct agent identities, private friend file, optional Tailscale Serve and isolated MCP configs. 0.2.0 desktop pilot: native WebView2 dashboard, general Host/Join without Studio ID, local-only operator control service, agent presence, inbox, task board, shared notes, permissions, and managed execution. Installed native GUI smoke, setup, navigation and security boundary tests passed at 65bfe51. Signing, automatic update and authenticated two-computer validation remain later gates.
 Simple setup for both developers, private project rooms, dashboard, settings, visible approvals, activity logs, emergency stop, installers and update signing. Evaluate TypeScript migration, Fastify, WebSockets, PostgreSQL and Tauri only as complexity justifies them.
 
 ## Acceptance gates
