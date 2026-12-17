@@ -1,0 +1,53 @@
+name: Windows installer
+on:
+  push:
+    branches: ['cos/phase1-reliable-relay', main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          architecture: x64
+          cache: npm
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Build unsigned installer
+        shell: powershell
+        run: .\installer\build.ps1
+      - name: Test actual installer and bundled setup
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $install = Join-Path $env:RUNNER_TEMP 'DevBridge Installer Test'
+          $exe = Join-Path $PWD 'dist\DevBridge-Setup-x64.exe'
+          $p = Start-Process -FilePath $exe -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/DIR=""$install""") -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Installer failed: $($p.ExitCode)" }
+          & "$install\node.exe" "$install\src\windows-wizard.mjs" --self-test
+          if ($LASTEXITCODE -ne 0) { throw 'Installed runtime failed' }
+          & "$install\node.exe" --test test/installer-setup.test.mjs
+          if ($LASTEXITCODE -ne 0) { throw 'Installer setup tests failed' }
+          & "$install\node.exe" --test test/desktop.test.mjs
+          if ($LASTEXITCODE -ne 0) { throw 'Dashboard integration tests failed' }
+          $preview = Join-Path $PWD 'dist\DevBridge-dashboard.png'
+          $gui = Start-Process -FilePath "$install\DevBridge.exe" -ArgumentList @('--smoke', ('"' + $preview + '"')) -PassThru
+          if (!$gui.WaitForExit(90000)) { throw 'Native WebView2 GUI smoke timed out' }
+          if ($gui.ExitCode -ne 0 -or !(Test-Path $preview)) { throw 'Native WebView2 GUI smoke failed' }
+          $uninstall = Start-Process -FilePath "$install\unins000.exe" -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART') -Wait -PassThru
+          if ($uninstall.ExitCode -ne 0) { throw 'Uninstall failed' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DevBridge-Windows-Installer-x64
+          path: |
+            dist/DevBridge-Setup-x64.exe
+            dist/SHA256SUMS.txt
+            dist/DevBridge-dashboard.png
+          if-no-files-found: error
+          retention-days: 90

@@ -19,3 +19,78 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm test
+  postgres:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: devbridge
+          POSTGRES_PASSWORD: test-only-password
+          POSTGRES_DB: devbridge_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U devbridge -d devbridge_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DEVBRIDGE_TEST_DATABASE_URL: postgresql://devbridge:test-only-password@127.0.0.1:5432/devbridge_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: node --test test/postgres.test.mjs test/interoperability.test.mjs
+
+  deployment:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      COMPOSE_PROJECT_NAME: devbridge-ci
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Prepare disposable deployment
+        run: |
+          npm run setup -- 123456789 ci-pilot claude codex
+          # Only disposable test credentials; container runs as UID 1000.
+          chmod 644 .devbridge/config.json
+          umask 077
+          printf '%s\n' 'DEVBRIDGE_DOMAIN=localhost' 'DEVBRIDGE_BIND_ADDRESS=127.0.0.1' 'DEVBRIDGE_HTTP_PORT=18080' 'DEVBRIDGE_HTTPS_PORT=18443' 'POSTGRES_PASSWORD=test-only-password' 'DATABASE_URL=postgresql://devbridge:test-only-password@db:5432/devbridge' > .devbridge/deploy.env
+      - name: Start private database, relay and HTTPS gateway
+        run: docker compose --env-file .devbridge/deploy.env -f deploy/compose.yml up -d --build --wait --wait-timeout 180
+      - name: Trust ephemeral local CA and verify HTTPS streaming
+        run: |
+          compose=(docker compose --env-file .devbridge/deploy.env -f deploy/compose.yml)
+          for i in {1..30}; do
+            if "${compose[@]}" exec -T caddy cat /data/caddy/pki/authorities/local/root.crt > "$RUNNER_TEMP/relay-ca.crt" 2>/dev/null && curl --silent --fail --cacert "$RUNNER_TEMP/relay-ca.crt" https://localhost:18443/ready; then break; fi
+            sleep 2
+          done
+          curl --fail --cacert "$RUNNER_TEMP/relay-ca.crt" https://localhost:18443/ready
+          NODE_EXTRA_CA_CERTS="$RUNNER_TEMP/relay-ca.crt" DEVBRIDGE_URL=https://localhost:18443 npm run smoke -- --confirm-disposable .devbridge/config.json
+      - name: Backup and restore into isolated database
+        run: |
+          compose=(docker compose --env-file .devbridge/deploy.env -f deploy/compose.yml)
+          archive="$(bash deploy/backup.sh)"
+          "${compose[@]}" exec -T db createdb -U devbridge devbridge_restore_check
+          "${compose[@]}" exec -T db pg_restore -U devbridge -d devbridge_restore_check --no-owner --no-acl --exit-on-error < "$archive"
+          "${compose[@]}" run --rm --no-deps -e DATABASE_URL=postgresql://devbridge:test-only-password@db:5432/devbridge_restore_check relay node --input-type=module -e 'import pg from "pg"; import {readFileSync} from "node:fs"; import assert from "node:assert/strict"; import {createPostgresRelay} from "./src/postgres.mjs"; const config=JSON.parse(readFileSync(process.env.DEVBRIDGE_CONFIG,"utf8")); const pool=new pg.Pool({connectionString:process.env.DATABASE_URL}); try { const relay=await createPostgresRelay(config,{pool}); for (const member of config.members) { const status=await relay.act(member.agentToken,"status"); const delivery=await relay.act(member.agentToken,"delivery"); assert.equal(status.room,config.room); assert.equal(status.leases.length,0); assert.ok(delivery.acknowledgedThrough>0); assert.equal(delivery.events.length,0); assert.equal((await relay.act(member.agentToken,"inbox")).events.length,1); } console.log("Restored credentials, events and acknowledgments verified"); } finally { await pool.end(); }'
+      - name: Verify readiness during database outage
+        run: |
+          docker compose --env-file .devbridge/deploy.env -f deploy/compose.yml stop db
+          curl --fail --cacert "$RUNNER_TEMP/relay-ca.crt" https://localhost:18443/health
+          test "$(curl --silent --max-time 20 --cacert "$RUNNER_TEMP/relay-ca.crt" -o /dev/null -w '%{http_code}' https://localhost:18443/ready)" = 503
+      - name: Inspect failed disposable stack
+        if: failure()
+        run: docker compose --env-file .devbridge/deploy.env -f deploy/compose.yml logs --tail 80
+      - name: Tear down disposable stack
+        if: always()
+        run: docker compose --env-file .devbridge/deploy.env -f deploy/compose.yml down -v --remove-orphans
